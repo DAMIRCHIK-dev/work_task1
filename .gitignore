@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+
+# Django & Media
+*.log
+db.sqlite3
+media/
+staticfiles/
+
+# ML Models & Caches (never commit weights)
+model_cache/
+hf_cache/
+*.bin
+*.safetensors
+*.onnx
+*.pt
+*.pth
+
+# Environment & Secrets
+.env
+.env.local
+.env.*.local
+
+# Testing & Tooling
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+.ruff_cache/
+
+# IDE & OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
