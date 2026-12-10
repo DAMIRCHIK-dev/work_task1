@@ -280,9 +280,11 @@ def _select_rare_stems_with_idf(
 
     for idx, (orig_term, stem) in enumerate(unique_stems):
         df = int(counts.get(f"df_{idx}") or 0)
+        if df == 0:
+            continue
         if apply_df_filter and (df / total_chunks) > df_cap:
             continue
-        idf = math.log(1.0 + (total_chunks / max(1, df)))
+        idf = math.log(1.0 + (total_chunks / df))
         rare_stem_idfs.append((stem, idf))
         rare_terms.append(orig_term)
 
@@ -290,14 +292,11 @@ def _select_rare_stems_with_idf(
 
 
 def _compute_rare_keyword_score(text: str, rare_stem_idfs: list[tuple[str, float]]) -> float:
-    """Compute [0, 1] IDF-weighted match score over rare (low-DF) query stems only."""
+    """Compute [0, 1] IDF-weighted match score over corpus-attested rare query stems."""
     if not rare_stem_idfs:
         return 0.0
 
-    total_idf = sum(idf for _, idf in rare_stem_idfs)
-    if total_idf <= 0.0:
-        return 0.0
-
+    total_idf = max(3.1, sum(idf for _, idf in rare_stem_idfs))
     lower_text = text.lower()
     matched_idf = 0.0
     for stem, idf in rare_stem_idfs:
