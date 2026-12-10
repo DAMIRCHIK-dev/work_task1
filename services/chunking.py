@@ -11,7 +11,7 @@ from services.normalization import normalize_uzbek_text
 # Split after sentence-ending punctuation (. ! ?) followed by optional closing quote/bracket and whitespace,
 # while avoiding splits after single-letter initials (A.) or standalone item numbers (1.).
 SENTENCE_SPLIT_RE = re.compile(
-    r"(?<!\b[A-ZА-ЯЎҚҒҲ])(?<!\b\d)(?<=[.!?])(?:[”\"'»)\]]+)?\s+(?=[A-ZА-ЯЎҚҒҲ0-9«\"“(])"
+    r"(?<!\b[A-ZА-ЯЎҚҒҲ]\.)(?<!\b\d\.)(?<!\b\d\d\.)(?<=[.!?])(?:[”\"'»)\]]+)?\s+(?=[A-ZА-ЯЎҚҒҲ0-9«\"“(])"
 )
 
 

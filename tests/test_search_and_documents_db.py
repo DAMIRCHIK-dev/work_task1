@@ -10,6 +10,7 @@ import fitz
 import pytest
 from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import call_command
 from django.urls import reverse
 
 from documents.models import Document, DocumentChunk
@@ -278,5 +279,81 @@ def test_http_views_render_uzbek_ui_and_handle_upload(
     assert "soliq_kodeksi.pdf" in html
     assert "1-bet" in html
     assert "<mark>Soliq</mark>" in html
+
+
+@pytest.mark.django_db
+def test_df_filter_ignores_ubiquitous_corpus_word_and_boosts_rare_word() -> None:
+    """When a word ('xodim') appears in almost all chunks, only the rare word ('homilador') gets boosted."""
+    dim = settings.EMBEDDING_DIM
+    query_vec = _unit_vector_with_cosine(1.0, dim)
+
+    doc = Document.objects.create(
+        file=SimpleUploadedFile("kodeks.pdf", b"%PDF-1.4"),
+        original_filename="kodeks.pdf",
+        status=Document.Status.READY,
+        page_count=3,
+    )
+
+    # 5 generic chunks containing ubiquitous word 'xodim' with higher raw vector score (0.805)
+    for i in range(5):
+        DocumentChunk.objects.create(
+            document=doc,
+            page_number=1,
+            chunk_index=i,
+            text=f"Xodim mehnat huquqlari va xodim majburiyatlari {i}-band.",
+            embedding=_unit_vector_with_cosine(0.805, dim, orthogonal_slot=i + 1),
+        )
+
+    # 1 specific chunk on page 2 containing rare 'homilador' + 'antenatal' with raw vector 0.800
+    DocumentChunk.objects.create(
+        document=doc,
+        page_number=2,
+        chunk_index=0,
+        text="Homilador ayollarga antenatal parvarishlash uchun qo'shimcha bo'sh kunlar beriladi.",
+        embedding=_unit_vector_with_cosine(0.800, dim, orthogonal_slot=7),
+    )
+    # Neighbor chunk on page 2 to verify wider snippet expansion
+    DocumentChunk.objects.create(
+        document=doc,
+        page_number=2,
+        chunk_index=1,
+        text="Ushbu kunlar davomida o'rtacha ish haqi to'liq saqlanadi.",
+        embedding=_unit_vector_with_cosine(0.750, dim, orthogonal_slot=8),
+    )
+
+    embedder = DeterministicEmbedder(query_vec=query_vec)
+    results = search_documents(
+        "homilador xodimga qanday imtiyoz bor",
+        top_k=5,
+        embedder=embedder,
+        hybrid_weight=0.055,
+    )
+
+    assert results[0].page_number == 2
+    assert "antenatal" in results[0].text
+    assert "o'rtacha ish haqi to'liq saqlanadi." in results[0].snippet
+    # Generic 'xodim'-only chunks received zero keyword score
+    assert results[1].keyword_score == 0.0
+
+
+@pytest.mark.django_db
+def test_reindex_command_rechunks_ready_documents(tmp_path: Path, settings) -> None:
+    """`python manage.py reindex` re-extracts and re-embeds all ready documents."""
+    settings.MEDIA_ROOT = tmp_path
+    dim = settings.EMBEDDING_DIM
+    embedder = DeterministicEmbedder(query_vec=_unit_vector_with_cosine(1.0, dim))
+
+    doc = Document.objects.create(
+        file=SimpleUploadedFile("reindex_test.pdf", _make_pdf_bytes(["Birinchi gap. Ikkinchi gap."])),
+        original_filename="reindex_test.pdf",
+        status=Document.Status.READY,
+    )
+    with patch("documents.management.commands.reindex.get_embedding_service", return_value=embedder):
+        call_command("reindex")
+
+    doc.refresh_from_db()
+    assert doc.status == Document.Status.READY
+    assert doc.chunks.count() == 1
+
 
 
