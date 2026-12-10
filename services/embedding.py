@@ -69,6 +69,7 @@ class EmbeddingService:
             self.model_name,
             local_files_only=offline_mode,
         )
+        self._model.max_seq_length = int(getattr(settings, "EMBEDDING_MAX_SEQ_LENGTH", 256))
 
         actual_dim = self._model.get_sentence_embedding_dimension()
         if actual_dim != self.expected_dim:

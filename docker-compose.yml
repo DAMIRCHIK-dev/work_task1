@@ -20,6 +20,7 @@ services:
       context: .
       args:
         EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-base}
+        QA_MODEL: ${QA_MODEL:-timpal0l/mdeberta-v3-base-squad2}
     restart: unless-stopped
     command: >
       sh -c "python manage.py migrate --noinput &&
@@ -38,6 +39,9 @@ services:
       POSTGRES_PORT: ${POSTGRES_PORT:-5432}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-base}
       EMBEDDING_DIM: ${EMBEDDING_DIM:-768}
+      QA_ENABLED: ${QA_ENABLED:-True}
+      QA_MODEL: ${QA_MODEL:-timpal0l/mdeberta-v3-base-squad2}
+      QA_MIN_SCORE: ${QA_MIN_SCORE:-0.18}
       MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-50}
       CHUNK_WORDS_MIN: ${CHUNK_WORDS_MIN:-60}
       CHUNK_WORDS_MAX: ${CHUNK_WORDS_MAX:-100}
@@ -56,8 +60,8 @@ services:
       test: ["CMD-SHELL", "curl -fsS http://localhost:8000/health/ || exit 1"]
       interval: 5s
       timeout: 5s
-      retries: 15
-      start_period: 35s
+      retries: 20
+      start_period: 45s
 
   worker:
     image: uzbek-pdf-search:latest
@@ -65,6 +69,7 @@ services:
       context: .
       args:
         EMBEDDING_MODEL: ${EMBEDDING_MODEL:-intfloat/multilingual-e5-base}
+        QA_MODEL: ${QA_MODEL:-timpal0l/mdeberta-v3-base-squad2}
     restart: unless-stopped
     command: python manage.py process_documents
     environment:

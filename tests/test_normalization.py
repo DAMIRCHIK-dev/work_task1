@@ -43,3 +43,10 @@ def test_normalize_handles_empty_and_none() -> None:
     assert normalize_uzbek_text("") == ""
     assert normalize_uzbek_text("   \n\t  ") == ""
     assert normalize_uzbek_text(None) == ""
+
+
+def test_normalize_repairs_cyrillic_homoglyphs_inside_latin_words_only() -> None:
+    """Cyrillic look-alikes (о, а, е) inside Uzbek Latin words convert to Latin without touching real Cyrillic."""
+    corrupted = "\u041e'zbekist\u043en y\u043ezm\u0430 nutq va \u0430\u043d\u043d\u043e\u0442\u0430\u0446\u0438\u044f"
+    assert normalize_uzbek_text(corrupted) == "O'zbekiston yozma nutq va \u0430\u043d\u043d\u043e\u0442\u0430\u0446\u0438\u044f"
+

@@ -18,8 +18,36 @@ from documents.models import Document, DocumentChunk
 from services.chunking import split_into_sentences
 from services.embedding import EmbeddingProvider, get_embedding_service
 from services.normalization import normalize_uzbek_text
+from services.qa import DirectAnswer, QAService, get_qa_service
 
 TOKEN_RE = re.compile(r"[A-Za-z0-9']+")
+MCQ_OPTION_RE = re.compile(r"\b[a-dA-D]\)\s+\S")
+TOC_DOTS_RE = re.compile(r"\.{5,}")
+
+UZBEK_INTERROGATIVE_WORDS = frozenset(
+    {
+        "nima",
+        "nimalar",
+        "nimadan",
+        "nimaga",
+        "nega",
+        "qanday",
+        "qanaqa",
+        "qancha",
+        "necha",
+        "nechta",
+        "nechanchi",
+        "qaysi",
+        "qachon",
+        "qayerda",
+        "qayerga",
+        "qayerdan",
+        "kim",
+        "kimga",
+        "kimning",
+        "kimlar",
+    }
+)
 
 UZBEK_QUERY_STOPWORDS = frozenset(
     {
@@ -292,6 +320,40 @@ def _select_rare_stems_with_idf(
     return rare_stem_idfs, rare_terms
 
 
+def _is_unanswered_quiz_chunk(text: str) -> bool:
+    """Detect raw multiple-choice test sheets (a) ... b) ... c) ...) lacking an answer key."""
+    if text.count("?") < 1:
+        return False
+    if len(MCQ_OPTION_RE.findall(text)) < 3:
+        return False
+    low = text.lower()
+    return "to'g'ri javob" not in low and "javob:" not in low
+
+
+def _is_toc_chunk(text: str) -> bool:
+    """Detect Table-of-Contents ('Mundarija') chunks dominated by dotted page leaders."""
+    if len(TOC_DOTS_RE.findall(text)) >= 2:
+        return True
+    return text.lstrip().upper().startswith("MUNDARIJA")
+
+
+def is_question_query(normalized_query: str) -> bool:
+    """Return True when the user query asks a question (ends with '?' or has an interrogative word)."""
+    if normalized_query.rstrip().endswith("?"):
+        return True
+    tokens = {tok.strip("'") for tok in TOKEN_RE.findall(normalized_query.lower())}
+    return bool(tokens & UZBEK_INTERROGATIVE_WORDS)
+
+
+def _structural_penalty(text: str) -> float:
+    """Downweight unanswered MCQ quiz banks and TOC index pages so prose definitions rank first."""
+    if _is_unanswered_quiz_chunk(text):
+        return 0.030
+    if _is_toc_chunk(text):
+        return 0.020
+    return 0.0
+
+
 def _compute_rare_keyword_score(text: str, rare_stem_idfs: list[tuple[str, float]]) -> float:
     """Compute [0, 1] IDF-weighted match score over corpus-attested rare query stems."""
     if not rare_stem_idfs:
@@ -511,7 +573,10 @@ def _search_non_postgres_fallback(
             if kw_weight > 0
             else 0.0
         )
-        effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
+        effective_score = max(
+            -1.0,
+            min(1.0, raw_cosine + kw_weight * keyword_score - _structural_penalty(chunk.text)),
+        )
         scored.append((chunk, raw_cosine, keyword_score, effective_score))
 
     scored.sort(key=lambda item: (item[3], item[1]), reverse=True)
@@ -597,8 +662,74 @@ def search_documents(
             if kw_weight > 0
             else 0.0
         )
-        effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
+        effective_score = max(
+            -1.0,
+            min(1.0, raw_cosine + kw_weight * keyword_score - _structural_penalty(chunk.text)),
+        )
         scored.append((chunk, raw_cosine, keyword_score, effective_score))
 
     scored.sort(key=lambda item: (item[3], item[1]), reverse=True)
     return _finalize_top_results(scored[:top_k], display_terms)
+
+
+def search_with_direct_answer(
+    query: str,
+    top_k: int = 10,
+    embedder: EmbeddingProvider | None = None,
+    qa_service: QAService | None = None,
+) -> tuple[DirectAnswer | None, list[SearchResult]]:
+    """Run semantic search and, for question queries, extract a pinpointed answer and promote its chunk."""
+    normalized_query = normalize_uzbek_text(query)
+    results = search_documents(normalized_query, top_k=top_k, embedder=embedder)
+    if not results or not getattr(settings, "QA_ENABLED", True):
+        return None, results
+
+    if not is_question_query(normalized_query):
+        return None, results
+
+    # Pick Top-3 authoritative prose chunks (skipping unanswered quizzes/TOC and sub-threshold noise)
+    qa_candidates: list[tuple[int, str, str, int]] = []
+    for res in results:
+        if res.similarity_percent < 30.0:
+            continue
+        if _is_unanswered_quiz_chunk(res.text) or _is_toc_chunk(res.text):
+            continue
+        qa_candidates.append((res.chunk_id, res.snippet, res.filename, res.page_number))
+        if len(qa_candidates) >= 3:
+            break
+
+    if not qa_candidates:
+        return None, results
+
+    qa = qa_service or get_qa_service()
+    direct_answer = qa.extract_best_answer(normalized_query, qa_candidates)
+    if direct_answer is None:
+        return None, results
+
+    # Promote the chunk that directly answers the question to #1 if it was #2 or #3
+    ans_idx = next(
+        (idx for idx, item in enumerate(results) if item.chunk_id == direct_answer.chunk_id),
+        0,
+    )
+    if ans_idx > 0:
+        promoted = results[ans_idx]
+        top_eff = results[0].effective_score
+        if promoted.effective_score < top_eff:
+            boosted_eff = min(1.0, round(top_eff + 0.002, 4))
+            promoted = SearchResult(
+                chunk_id=promoted.chunk_id,
+                document_id=promoted.document_id,
+                filename=promoted.filename,
+                page_number=promoted.page_number,
+                text=promoted.text,
+                snippet=promoted.snippet,
+                highlighted_snippet=promoted.highlighted_snippet,
+                raw_similarity=promoted.raw_similarity,
+                keyword_score=promoted.keyword_score,
+                effective_score=boosted_eff,
+                similarity_percent=cosine_to_percent(boosted_eff),
+            )
+        reordered = [promoted, *results[:ans_idx], *results[ans_idx + 1 :]]
+        return direct_answer, reordered
+
+    return direct_answer, results

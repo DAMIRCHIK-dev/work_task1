@@ -114,8 +114,13 @@ MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024
 
 EMBEDDING_MODEL = os.getenv("EMBEDDING_MODEL", "intfloat/multilingual-e5-base")
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "768"))
+EMBEDDING_MAX_SEQ_LENGTH = int(os.getenv("EMBEDDING_MAX_SEQ_LENGTH", "256"))
 EMBEDDING_PASSAGE_PREFIX = os.getenv("EMBEDDING_PASSAGE_PREFIX", "")
 EMBEDDING_QUERY_PREFIX = os.getenv("EMBEDDING_QUERY_PREFIX", "")
+
+QA_ENABLED = os.getenv("QA_ENABLED", "True").lower() in {"1", "true", "yes"}
+QA_MODEL = os.getenv("QA_MODEL", "timpal0l/mdeberta-v3-base-squad2")
+QA_MIN_SCORE = float(os.getenv("QA_MIN_SCORE", "0.18"))
 
 CHUNK_WORDS_MIN = int(os.getenv("CHUNK_WORDS_MIN", "60"))
 CHUNK_WORDS_MAX = int(os.getenv("CHUNK_WORDS_MAX", "100"))

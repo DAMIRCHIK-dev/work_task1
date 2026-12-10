@@ -53,6 +53,17 @@
         </span>
     </div>
 
+    {% if direct_answer %}
+        <section class="answer-card">
+            <div class="answer-header">
+                <span class="answer-badge">✨ Aniq javob</span>
+                <span class="answer-source">📄 {{ direct_answer.filename }} · {{ direct_answer.page_number }}-bet</span>
+            </div>
+            <div class="answer-value">{{ direct_answer.answer }}</div>
+            <p class="answer-context">{{ direct_answer.highlighted_sentence }}</p>
+        </section>
+    {% endif %}
+
     {% if results %}
         {% for result in results %}
             <article class="result-card">
