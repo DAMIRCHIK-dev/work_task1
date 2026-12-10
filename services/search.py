@@ -1,4 +1,4 @@
-"""Semantic and hybrid vector + PostgreSQL full-text search over Uzbek PDF chunks."""
+"""Semantic and hybrid vector + DF-filtered rare-keyword search over Uzbek PDF chunks."""
 from __future__ import annotations
 
 import json
@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
 from django.db import connection
-from django.db.models import FloatField, Value
+from django.db.models import Count, Q
 from django.utils.html import escape
 from django.utils.safestring import SafeString, mark_safe
 from pgvector.django import CosineDistance
@@ -24,29 +24,133 @@ UZBEK_QUERY_STOPWORDS = frozenset(
     {
         "va",
         "ham",
+        "hamda",
         "uchun",
         "bilan",
         "qanday",
+        "qanaqa",
+        "qancha",
+        "necha",
+        "nechta",
         "nima",
+        "nimalar",
+        "nimadan",
         "qaysi",
         "qachon",
         "qayerda",
-        "necha",
-        "nechta",
+        "qayerga",
+        "qayerdan",
         "kim",
+        "kimga",
+        "kimning",
+        "bor",
+        "yo'q",
+        "emas",
+        "edi",
+        "ekan",
         "bu",
         "shu",
+        "u",
+        "ular",
+        "biz",
+        "siz",
+        "o'z",
         "o'sha",
+        "har",
+        "barcha",
+        "hamma",
         "yoki",
         "lekin",
         "ammo",
+        "biroq",
         "agar",
+        "chunki",
+        "sababli",
+        "tufayli",
         "bo'yicha",
         "haqida",
-        "qilib",
+        "to'g'risida",
+        "asosida",
+        "orqali",
+        "kabi",
+        "singari",
+        "qadar",
+        "keyin",
+        "oldin",
+        "avval",
+        "so'ng",
+        "ichida",
+        "ustida",
+        "ostida",
+        "orasida",
         "bo'ladi",
+        "bo'lgan",
+        "bo'lib",
+        "bo'lsa",
+        "bo'lish",
+        "bo'lishi",
+        "qilish",
+        "qilib",
+        "qilinadi",
+        "qilgan",
+        "etish",
+        "etiladi",
+        "etilgan",
         "kerak",
+        "lozim",
+        "mumkin",
+        "shart",
+        "esa",
+        "deb",
+        "degan",
+        "doir",
+        "oid",
+        "ko'ra",
+        "muvofiq",
+        "beriladi",
+        "hal",
     }
+)
+
+# Common Uzbek inflectional suffixes ordered longest-first for conservative root extraction.
+UZBEK_SUFFIXES = (
+    "larimizni",
+    "larining",
+    "laridan",
+    "lariga",
+    "larini",
+    "larida",
+    "larimiz",
+    "laringiz",
+    "iladigan",
+    "adigan",
+    "ydigan",
+    "lardan",
+    "larga",
+    "larni",
+    "larda",
+    "ilgan",
+    "lari",
+    "lar",
+    "ning",
+    "sini",
+    "sidan",
+    "siga",
+    "sida",
+    "imiz",
+    "ingiz",
+    "ganda",
+    "gani",
+    "dagi",
+    "dan",
+    "gan",
+    "ish",
+    "ga",
+    "ka",
+    "qa",
+    "da",
+    "ni",
+    "si",
 )
 
 
@@ -72,7 +176,7 @@ def cosine_to_percent(
     min_score: float | None = None,
     max_score: float | None = None,
 ) -> float:
-    """Rescale compressed cosine similarity (e.g. e5 ~0.68-0.92) into meaningful 0-100%."""
+    """Rescale compressed cosine similarity into meaningful 0-100%."""
     low = settings.SIMILARITY_MIN_SCORE if min_score is None else min_score
     high = settings.SIMILARITY_MAX_SCORE if max_score is None else max_score
     if high <= low:
@@ -83,8 +187,25 @@ def cosine_to_percent(
     return round(clamped, 1)
 
 
+def _term_stem(term: str) -> str:
+    """Strip Uzbek inflectional suffixes conservatively while keeping at least a 3-char root."""
+    if term.isdigit() or len(term) <= 3:
+        return term
+
+    for suffix in UZBEK_SUFFIXES:
+        if term.endswith(suffix) and len(term) - len(suffix) >= 3:
+            return term[: -len(suffix)]
+
+    if len(term) >= 5 and term[-1] in {"i", "a"} and len(term) - 1 >= 4:
+        return term[:-1]
+
+    if len(term) >= 8:
+        return term[: max(4, int(len(term) * 0.78))]
+    return term
+
+
 def extract_query_terms(normalized_query: str) -> list[str]:
-    """Extract informative content tokens from a normalized Uzbek query."""
+    """Extract informative non-stopword content tokens from a normalized Uzbek query."""
     tokens = TOKEN_RE.findall(normalized_query.lower())
     terms: list[str] = []
     seen: set[str] = set()
@@ -95,37 +216,96 @@ def extract_query_terms(normalized_query: str) -> list[str]:
             continue
         if len(stripped) < 2 and not stripped.isdigit():
             continue
+        stem = _term_stem(stripped)
+        if stem in UZBEK_QUERY_STOPWORDS:
+            continue
         if stripped not in seen:
             seen.add(stripped)
             terms.append(stripped)
     return terms
 
 
-def _term_stem(term: str) -> str:
-    """Compute a conservative root prefix so Uzbek agglutinative suffixes still match."""
-    if term.isdigit() or len(term) <= 4:
-        return term
-    if len(term) <= 6:
-        return term[:-1]
-    return term[: max(4, int(len(term) * 0.72))]
+def _stem_to_tsquery_group(stem: str) -> str:
+    """Convert a single Uzbek stem (possibly containing ') into a safe PostgreSQL raw tsquery group."""
+    sub_parts = [p for p in re.split(r"[^a-z0-9]+", stem) if p]
+    if not sub_parts:
+        return ""
+    if len(sub_parts) == 1:
+        part = sub_parts[0]
+        return f"{part}:*" if (len(part) >= 2 or part.isdigit()) else ""
+    joined = " & ".join(f"{part}:*" for part in sub_parts)
+    return f"({joined})"
 
 
 def _build_postgres_prefix_tsquery(terms: list[str]) -> str:
     """Build a safe PostgreSQL 'simple' prefix tsquery handling Uzbek apostrophes cleanly."""
     ts_groups: list[str] = []
     for term in terms:
-        stemmed = _term_stem(term)
-        sub_parts = [p for p in re.split(r"[^a-z0-9]+", stemmed) if p]
-        if not sub_parts:
-            continue
-        if len(sub_parts) == 1:
-            part = sub_parts[0]
-            if len(part) >= 2 or part.isdigit():
-                ts_groups.append(f"{part}:*")
-        else:
-            joined = " & ".join(f"{part}:*" for part in sub_parts)
-            ts_groups.append(f"({joined})")
+        group = _stem_to_tsquery_group(_term_stem(term))
+        if group and group not in ts_groups:
+            ts_groups.append(group)
     return " | ".join(ts_groups)
+
+
+def _select_rare_stems_with_idf(
+    ready_chunks,
+    terms: list[str],
+    max_df_ratio: float | None = None,
+) -> tuple[list[tuple[str, float]], list[str]]:
+    """Filter out corpus-frequent words using chunk DF and return ((rare_stem, idf), rare_terms)."""
+    if not terms:
+        return [], []
+
+    df_cap = getattr(settings, "KEYWORD_MAX_DF_RATIO", 0.18) if max_df_ratio is None else max_df_ratio
+    unique_stems: list[tuple[str, str]] = []
+    seen_stems: set[str] = set()
+    for term in terms:
+        stem = _term_stem(term)
+        if stem not in seen_stems:
+            seen_stems.add(stem)
+            unique_stems.append((term, stem))
+
+    agg_kwargs = {
+        f"df_{idx}": Count("id", filter=Q(text__icontains=stem))
+        for idx, (_, stem) in enumerate(unique_stems)
+    }
+    counts = ready_chunks.aggregate(total=Count("id"), **agg_kwargs)
+    total_chunks = int(counts.get("total") or 0)
+    if total_chunks == 0:
+        return [], []
+
+    rare_stem_idfs: list[tuple[str, float]] = []
+    rare_terms: list[str] = []
+    apply_df_filter = total_chunks >= 5
+
+    for idx, (orig_term, stem) in enumerate(unique_stems):
+        df = int(counts.get(f"df_{idx}") or 0)
+        if apply_df_filter and (df / total_chunks) > df_cap:
+            continue
+        idf = math.log(1.0 + (total_chunks / max(1, df)))
+        rare_stem_idfs.append((stem, idf))
+        rare_terms.append(orig_term)
+
+    return rare_stem_idfs, rare_terms
+
+
+def _compute_rare_keyword_score(text: str, rare_stem_idfs: list[tuple[str, float]]) -> float:
+    """Compute [0, 1] IDF-weighted match score over rare (low-DF) query stems only."""
+    if not rare_stem_idfs:
+        return 0.0
+
+    total_idf = sum(idf for _, idf in rare_stem_idfs)
+    if total_idf <= 0.0:
+        return 0.0
+
+    lower_text = text.lower()
+    matched_idf = 0.0
+    for stem, idf in rare_stem_idfs:
+        pattern = rf"\b{re.escape(stem)}"
+        if re.search(pattern, lower_text):
+            matched_idf += idf
+
+    return min(1.0, matched_idf / total_idf)
 
 
 def build_snippet(text: str, terms: list[str], max_chars: int = 520) -> str:
@@ -165,19 +345,21 @@ def build_snippet(text: str, terms: list[str], max_chars: int = 520) -> str:
 
 
 def highlight_snippet(snippet: str, terms: list[str]) -> SafeString:
-    """Safely HTML-escape snippet text and highlight matched Uzbek query words/stems."""
+    """Safely HTML-escape snippet text and highlight matched non-stopword Uzbek stems."""
     if not snippet:
         return mark_safe("")
-    if not terms:
+
+    clean_terms = [t for t in terms if t.lower() not in UZBEK_QUERY_STOPWORDS]
+    if not clean_terms:
         return mark_safe(escape(snippet))
 
     patterns: list[str] = []
-    for term in sorted(terms, key=len, reverse=True):
-        stem = re.escape(_term_stem(term))
+    for term in sorted(clean_terms, key=len, reverse=True):
+        stem = re.escape(_term_stem(term.lower()))
         if term.isdigit():
             patterns.append(rf"\b{stem}\b")
         else:
-            patterns.append(rf"\b{stem}[A-Za-z']{{0,6}}")
+            patterns.append(rf"\b{stem}[A-Za-z']{{0,9}}")
 
     highlight_re = re.compile("|".join(patterns), flags=re.IGNORECASE)
 
@@ -210,12 +392,13 @@ def _search_non_postgres_fallback(
     ready_chunks,
     query_vector: list[float],
     terms: list[str],
+    rare_stem_idfs: list[tuple[str, float]],
+    highlight_terms: list[str],
     kw_weight: float,
     top_k: int,
 ) -> list[SearchResult]:
-    """In-memory vector + keyword scoring used only when running tests on SQLite."""
+    """In-memory vector + rare-keyword scoring used only when running tests on SQLite."""
     results: list[SearchResult] = []
-    stems = [_term_stem(t) for t in terms]
 
     for chunk in ready_chunks:
         emb = chunk.embedding
@@ -224,14 +407,13 @@ def _search_non_postgres_fallback(
         vec = [float(x) for x in emb]
         raw_cosine = _cosine_similarity_py(query_vector, vec)
 
-        keyword_score = 0.0
-        if kw_weight > 0 and stems:
-            lower_text = chunk.text.lower()
-            matched = sum(1 for s in stems if s in lower_text)
-            keyword_score = matched / len(stems)
-
+        keyword_score = (
+            _compute_rare_keyword_score(chunk.text, rare_stem_idfs)
+            if kw_weight > 0
+            else 0.0
+        )
         effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
-        snippet = build_snippet(chunk.text, terms)
+        snippet = build_snippet(chunk.text, highlight_terms or terms)
         results.append(
             SearchResult(
                 chunk_id=chunk.id,
@@ -240,7 +422,7 @@ def _search_non_postgres_fallback(
                 page_number=chunk.page_number,
                 text=chunk.text,
                 snippet=snippet,
-                highlighted_snippet=highlight_snippet(snippet, terms),
+                highlighted_snippet=highlight_snippet(snippet, highlight_terms or terms),
                 raw_similarity=round(raw_cosine, 4),
                 keyword_score=round(keyword_score, 4),
                 effective_score=round(effective_score, 4),
@@ -278,12 +460,25 @@ def search_documents(
         settings.HYBRID_KEYWORD_WEIGHT if hybrid_weight is None else hybrid_weight
     )
 
+    rare_stem_idfs: list[tuple[str, float]] = []
+    rare_terms: list[str] = []
+    if kw_weight > 0 and terms:
+        rare_stem_idfs, rare_terms = _select_rare_stems_with_idf(ready_chunks, terms)
+    else:
+        rare_terms = terms
+
     if connection.vendor != "postgresql":
         return _search_non_postgres_fallback(
-            ready_chunks, query_vector, terms, kw_weight, top_k
+            ready_chunks,
+            query_vector,
+            terms,
+            rare_stem_idfs,
+            rare_terms or terms,
+            kw_weight,
+            top_k,
         )
 
-    tsquery_raw = _build_postgres_prefix_tsquery(terms) if kw_weight > 0 else ""
+    tsquery_raw = _build_postgres_prefix_tsquery(rare_terms) if (kw_weight > 0 and rare_terms) else ""
 
     candidate_limit = max(top_k * 5, 50)
     vector_candidate_ids = list(
@@ -311,29 +506,22 @@ def search_documents(
     scored_qs = ready_chunks.filter(id__in=candidate_id_set).annotate(
         distance=CosineDistance("embedding", query_vector)
     )
-    if tsquery_raw:
-        scored_qs = scored_qs.annotate(
-            fts_rank=SearchRank(
-                SearchVector("text", config="simple"),
-                SearchQuery(tsquery_raw, config="simple", search_type="raw"),
-            )
-        )
-    else:
-        scored_qs = scored_qs.annotate(
-            fts_rank=Value(0.0, output_field=FloatField())
-        )
 
+    display_terms = rare_terms if rare_terms else terms
     results: list[SearchResult] = []
     for chunk in scored_qs:
         raw_cosine = max(-1.0, min(1.0, 1.0 - float(chunk.distance)))
-        fts_val = float(chunk.fts_rank or 0.0)
-        keyword_score = min(1.0, fts_val / (fts_val + 0.1)) if fts_val > 0.0 else 0.0
+        keyword_score = (
+            _compute_rare_keyword_score(chunk.text, rare_stem_idfs)
+            if kw_weight > 0
+            else 0.0
+        )
 
         effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
         similarity_pct = cosine_to_percent(effective_score)
 
-        snippet = build_snippet(chunk.text, terms)
-        highlighted = highlight_snippet(snippet, terms)
+        snippet = build_snippet(chunk.text, display_terms)
+        highlighted = highlight_snippet(snippet, display_terms)
 
         results.append(
             SearchResult(
