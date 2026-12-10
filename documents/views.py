@@ -1,13 +1,111 @@
-"""HTTP views for healthcheck, documents, and search."""
+"""Thin HTTP views for healthcheck, PDF document management, and search."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from django.conf import settings
+from django.contrib import messages
+from django.db.models import Count
 from django.http import HttpRequest, HttpResponse, JsonResponse
-from django.shortcuts import render
+from django.shortcuts import get_object_or_404, redirect, render
+from django.views.decorators.http import require_GET, require_http_methods, require_POST
+
+from documents.forms import validate_uploaded_files
+from documents.models import Document
 
 
+@require_GET
 def health_view(request: HttpRequest) -> JsonResponse:
     """Lightweight container healthcheck endpoint."""
     return JsonResponse({"status": "ok"})
 
 
-def home_placeholder_view(request: HttpRequest) -> HttpResponse:
-    """Initial skeleton landing view."""
-    return render(request, "base.html")
+@require_GET
+def search_placeholder_view(request: HttpRequest) -> HttpResponse:
+    """Placeholder search view until Step 5 wires full semantic search."""
+    ready_count = Document.objects.filter(status=Document.Status.READY).count()
+    return render(
+        request,
+        "base.html",
+        {"ready_count": ready_count},
+    )
+
+
+@require_http_methods(["GET", "POST"])
+def document_list_view(request: HttpRequest) -> HttpResponse:
+    """Display uploaded PDF documents and enqueue newly uploaded PDFs without blocking."""
+    if request.method == "POST":
+        uploaded_files = request.FILES.getlist("files")
+        errors = validate_uploaded_files(uploaded_files)
+        if errors:
+            for error in errors:
+                messages.error(request, error)
+            return redirect("documents:document_list")
+
+        created_count = 0
+        for uploaded_file in uploaded_files:
+            safe_name = Path(uploaded_file.name or "hujjat.pdf").name
+            Document.objects.create(
+                file=uploaded_file,
+                original_filename=safe_name,
+                file_size=uploaded_file.size or 0,
+                status=Document.Status.PENDING,
+            )
+            created_count += 1
+
+        if created_count == 1:
+            messages.success(
+                request,
+                "PDF hujjat muvaffaqiyatli yuklandi va qayta ishlash navbatiga qo'yildi.",
+            )
+        else:
+            messages.success(
+                request,
+                f"{created_count} ta PDF hujjat muvaffaqiyatli yuklandi va qayta ishlash navbatiga qo'yildi.",
+            )
+        return redirect("documents:document_list")
+
+    documents = list(
+        Document.objects.annotate(chunk_count=Count("chunks")).order_by("-created_at")
+    )
+    has_processing = any(doc.is_in_progress for doc in documents)
+
+    return render(
+        request,
+        "documents/document_list.html",
+        {
+            "documents": documents,
+            "has_processing": has_processing,
+            "max_upload_size_mb": settings.MAX_UPLOAD_SIZE_MB,
+        },
+    )
+
+
+@require_GET
+def document_status_api_view(request: HttpRequest) -> JsonResponse:
+    """Return lightweight status snapshot so the UI can refresh when worker finishes."""
+    docs = Document.objects.values("id", "status", "page_count", "error_message")
+    in_progress_ids = [
+        item["id"]
+        for item in docs
+        if item["status"] in {Document.Status.PENDING, Document.Status.PROCESSING}
+    ]
+    return JsonResponse(
+        {
+            "in_progress_count": len(in_progress_ids),
+            "in_progress_ids": in_progress_ids,
+        }
+    )
+
+
+@require_POST
+def document_delete_view(request: HttpRequest, pk: int) -> HttpResponse:
+    """Delete a PDF document, its physical file, and all associated chunks/embeddings."""
+    document = get_object_or_404(Document, pk=pk)
+    filename = document.original_filename
+    document.delete()
+    messages.success(
+        request,
+        f"'{filename}' hujjati va uning barcha bo'laklari o'chirildi.",
+    )
+    return redirect("documents:document_list")

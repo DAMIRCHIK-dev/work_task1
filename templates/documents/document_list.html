@@ -1,0 +1,120 @@
+{% extends "base.html" %}
+
+{% block title %}Hujjatlar — O'zbek PDF Semantik Qidiruv{% endblock %}
+{% block nav_docs %}active{% endblock %}
+
+{% block content %}
+<section class="card">
+    <h2>PDF hujjat yuklash</h2>
+    <p class="muted">
+        Faqat PDF formatidagi fayllar (har biri {{ max_upload_size_mb }} MB gacha). Bir nechta hujjatni bir vaqtda tanlashingiz mumkin.
+    </p>
+    <form method="post" enctype="multipart/form-data" class="upload-box">
+        {% csrf_token %}
+        <input
+            type="file"
+            id="pdf-file-input"
+            name="files"
+            accept=".pdf,application/pdf"
+            multiple
+            required
+            class="file-input"
+        >
+        <button type="submit" class="btn btn-primary">Yuklash</button>
+    </form>
+</section>
+
+<section class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem;">
+        <h2>Yuklangan hujjatlar ({{ documents|length }})</h2>
+        {% if has_processing %}
+            <span class="muted">⏳ Hujjatlar fonda qayta ishlanmoqda...</span>
+        {% endif %}
+    </div>
+
+    {% if documents %}
+        <table class="doc-table">
+            <thead>
+                <tr>
+                    <th>Fayl nomi</th>
+                    <th>Holati</th>
+                    <th>Ma'lumot</th>
+                    <th>Yuklangan vaqt</th>
+                    <th style="text-align: right;">Amal</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for doc in documents %}
+                <tr>
+                    <td>
+                        <strong>{{ doc.original_filename }}</strong>
+                        <div class="muted">{{ doc.formatted_size }}</div>
+                    </td>
+                    <td>
+                        <span class="badge {{ doc.status_badge_class }}">
+                            {{ doc.status_badge_label }}
+                        </span>
+                        {% if doc.status == 'failed' and doc.error_message %}
+                            <span class="error-reason">{{ doc.error_message }}</span>
+                        {% endif %}
+                    </td>
+                    <td class="muted">
+                        {% if doc.status == 'ready' %}
+                            {{ doc.page_count }} bet · {{ doc.chunk_count }} bo'lak
+                        {% else %}
+                            —
+                        {% endif %}
+                    </td>
+                    <td class="muted">
+                        {{ doc.created_at|date:"d.m.Y H:i" }}
+                    </td>
+                    <td style="text-align: right;">
+                        <form method="post" action="{% url 'documents:document_delete' doc.pk %}" style="display: inline;">
+                            {% csrf_token %}
+                            <button
+                                type="submit"
+                                class="btn btn-danger"
+                                onclick="return confirm('Haqiqatan ham ushbu hujjat va uning barcha bo\'laklarini o\'chirmoqchimisiz?');"
+                            >
+                                O'chirish
+                            </button>
+                        </form>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="muted" style="margin-top: 1rem;">
+            Hozircha hech qanday PDF hujjat yuklanmagan. Qidiruvni boshlash uchun yuqoridan PDF fayl yuklang.
+        </p>
+    {% endif %}
+</section>
+
+{% if has_processing %}
+<script>
+(function () {
+    const initialIds = [{% for doc in documents %}{% if doc.is_in_progress %}{{ doc.id }},{% endif %}{% endfor %}];
+    const fileInput = document.getElementById("pdf-file-input");
+
+    setInterval(async function () {
+        if (fileInput && fileInput.files && fileInput.files.length > 0) {
+            return;
+        }
+        try {
+            const resp = await fetch("{% url 'documents:document_status_api' %}", { cache: "no-store" });
+            if (!resp.ok) return;
+            const data = await resp.json();
+            const currentIds = data.in_progress_ids || [];
+            const anyFinished = initialIds.some(function (id) { return !currentIds.includes(id); });
+            if (anyFinished || currentIds.length !== initialIds.length) {
+                window.location.reload();
+            }
+        } catch (e) {
+            // Ignore transient polling errors
+        }
+    }, 2500);
+})();
+</script>
+{% endif %}
+{% endblock %}
