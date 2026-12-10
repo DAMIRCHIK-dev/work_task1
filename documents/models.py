@@ -104,16 +104,22 @@ class DocumentChunk(models.Model):
                 fields=["document", "page_number", "chunk_index"],
                 name="chunk_doc_page_idx",
             ),
-            HnswIndex(
-                name="chunk_embedding_hnsw_idx",
-                fields=["embedding"],
-                m=16,
-                ef_construction=64,
-                opclasses=["vector_cosine_ops"],
-            ),
-            GinIndex(
-                SearchVector("text", config="simple"),
-                name="chunk_text_fts_gin_idx",
+            *(
+                []
+                if getattr(settings, "USE_SQLITE_FOR_TESTS", False)
+                else [
+                    HnswIndex(
+                        name="chunk_embedding_hnsw_idx",
+                        fields=["embedding"],
+                        m=16,
+                        ef_construction=64,
+                        opclasses=["vector_cosine_ops"],
+                    ),
+                    GinIndex(
+                        SearchVector("text", config="simple"),
+                        name="chunk_text_fts_gin_idx",
+                    ),
+                ]
             ),
         ]
         constraints = [

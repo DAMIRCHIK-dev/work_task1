@@ -35,12 +35,13 @@ def normalize_uzbek_text(text: str | None) -> str:
     if not text:
         return ""
 
-    normalized = unicodedata.normalize("NFKC", text)
+    # Translate apostrophes BEFORE NFKC because NFKC decomposes U+00B4 (´) into SPACE + U+0301
+    normalized = text.translate(APOSTROPHE_TRANSLATION)
+    normalized = unicodedata.normalize("NFKC", normalized)
+    normalized = normalized.translate(APOSTROPHE_TRANSLATION)
+
     normalized = ZERO_WIDTH_RE.sub("", normalized)
     normalized = normalized.replace("\r\n", "\n").replace("\r", "\n")
-
-    # Unify apostrophes before line-break dehyphenation so words like "o‘-\nzgarish" join cleanly
-    normalized = normalized.translate(APOSTROPHE_TRANSLATION)
 
     # Fix soft hyphens and syllabic line-break hyphenation while keeping numeric hyphens (e.g. 154-modda)
     normalized = SOFT_HYPHEN_BREAK_RE.sub("", normalized)

@@ -1,11 +1,14 @@
 """Semantic and hybrid vector + PostgreSQL full-text search over Uzbek PDF chunks."""
 from __future__ import annotations
 
+import json
+import math
 import re
 from dataclasses import dataclass
 
 from django.conf import settings
 from django.contrib.postgres.search import SearchQuery, SearchRank, SearchVector
+from django.db import connection
 from django.db.models import FloatField, Value
 from django.utils.html import escape
 from django.utils.safestring import SafeString, mark_safe
@@ -193,6 +196,65 @@ def highlight_snippet(snippet: str, terms: list[str]) -> SafeString:
     return mark_safe("".join(parts))
 
 
+def _cosine_similarity_py(vec_a: list[float], vec_b: list[float]) -> float:
+    """Compute exact cosine similarity in Python (used only for non-PostgreSQL local tests)."""
+    dot = sum(a * b for a, b in zip(vec_a, vec_b))
+    norm_a = math.sqrt(sum(a * a for a in vec_a))
+    norm_b = math.sqrt(sum(b * b for b in vec_b))
+    if norm_a == 0.0 or norm_b == 0.0:
+        return 0.0
+    return max(-1.0, min(1.0, dot / (norm_a * norm_b)))
+
+
+def _search_non_postgres_fallback(
+    ready_chunks,
+    query_vector: list[float],
+    terms: list[str],
+    kw_weight: float,
+    top_k: int,
+) -> list[SearchResult]:
+    """In-memory vector + keyword scoring used only when running tests on SQLite."""
+    results: list[SearchResult] = []
+    stems = [_term_stem(t) for t in terms]
+
+    for chunk in ready_chunks:
+        emb = chunk.embedding
+        if isinstance(emb, str):
+            emb = json.loads(emb)
+        vec = [float(x) for x in emb]
+        raw_cosine = _cosine_similarity_py(query_vector, vec)
+
+        keyword_score = 0.0
+        if kw_weight > 0 and stems:
+            lower_text = chunk.text.lower()
+            matched = sum(1 for s in stems if s in lower_text)
+            keyword_score = matched / len(stems)
+
+        effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
+        snippet = build_snippet(chunk.text, terms)
+        results.append(
+            SearchResult(
+                chunk_id=chunk.id,
+                document_id=chunk.document_id,
+                filename=chunk.document.original_filename,
+                page_number=chunk.page_number,
+                text=chunk.text,
+                snippet=snippet,
+                highlighted_snippet=highlight_snippet(snippet, terms),
+                raw_similarity=round(raw_cosine, 4),
+                keyword_score=round(keyword_score, 4),
+                effective_score=round(effective_score, 4),
+                similarity_percent=cosine_to_percent(effective_score),
+            )
+        )
+
+    results.sort(
+        key=lambda item: (item.effective_score, item.raw_similarity),
+        reverse=True,
+    )
+    return results[:top_k]
+
+
 def search_documents(
     query: str,
     top_k: int = 10,
@@ -215,6 +277,12 @@ def search_documents(
     kw_weight = (
         settings.HYBRID_KEYWORD_WEIGHT if hybrid_weight is None else hybrid_weight
     )
+
+    if connection.vendor != "postgresql":
+        return _search_non_postgres_fallback(
+            ready_chunks, query_vector, terms, kw_weight, top_k
+        )
+
     tsquery_raw = _build_postgres_prefix_tsquery(terms) if kw_weight > 0 else ""
 
     candidate_limit = max(top_k * 5, 50)

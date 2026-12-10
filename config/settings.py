@@ -76,6 +76,15 @@ DATABASES = {
     }
 }
 
+USE_SQLITE_FOR_TESTS = os.getenv("USE_SQLITE_FOR_TESTS", "0").lower() in {"1", "true", "yes"}
+
+if USE_SQLITE_FOR_TESTS:
+    DATABASES["default"] = {
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": ":memory:",
+    }
+    MIGRATION_MODULES = {"documents": None}
+
 LANGUAGE_CODE = "uz"
 TIME_ZONE = "Asia/Tashkent"
 USE_I18N = True
