@@ -694,8 +694,8 @@ def search_with_direct_answer(
             continue
         if _is_unanswered_quiz_chunk(res.text) or _is_toc_chunk(res.text):
             continue
-        qa_candidates.append((res.chunk_id, res.snippet, res.filename, res.page_number))
-        if len(qa_candidates) >= 3:
+        qa_candidates.append((res.chunk_id, res.text, res.filename, res.page_number))
+        if len(qa_candidates) >= 2:
             break
 
     if not qa_candidates:
