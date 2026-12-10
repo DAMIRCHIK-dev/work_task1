@@ -56,9 +56,9 @@ def process_document(
         extracted = extract_pdf_pages(document.file.path)
         chunks = chunk_extracted_pages(
             extracted.pages,
-            target_words=settings.CHUNK_SIZE_WORDS,
-            max_words=settings.CHUNK_MAX_WORDS,
-            overlap_words=settings.CHUNK_OVERLAP_WORDS,
+            min_words=settings.CHUNK_WORDS_MIN,
+            max_words=settings.CHUNK_WORDS_MAX,
+            sentence_overlap=settings.CHUNK_SENTENCE_OVERLAP,
         )
         if not chunks:
             raise EmptyPDFTextError(SCANNED_PDF_ERROR_MESSAGE)

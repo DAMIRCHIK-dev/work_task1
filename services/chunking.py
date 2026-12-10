@@ -1,13 +1,18 @@
-"""Page-scoped text chunking (~150-250 words with ~30-word overlap, never crossing pages)."""
+"""Sentence-based page-scoped chunking (~60-100 words, ~1 sentence overlap, never crossing pages)."""
 from __future__ import annotations
 
+import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from typing import Protocol
 
 from services.normalization import normalize_uzbek_text
 
-SENTENCE_END_CHARS = (".", "!", "?", ".”", "!”", "?”", ".'", "!'", "?'", "»")
+# Split after sentence-ending punctuation (. ! ?) followed by optional closing quote/bracket and whitespace,
+# while avoiding splits after single-letter initials (A.) or standalone item numbers (1.).
+SENTENCE_SPLIT_RE = re.compile(
+    r"(?<!\b[A-ZА-ЯЎҚҒҲ])(?<!\b\d)(?<=[.!?])(?:[”\"'»)\]]+)?\s+(?=[A-ZА-ЯЎҚҒҲ0-9«\"“(])"
+)
 
 
 class PageText(Protocol):
@@ -27,99 +32,125 @@ class TextChunk:
     word_count: int
 
 
-def _find_sentence_boundary(
-    words: list[str],
-    min_end: int,
-    target_end: int,
-    max_end: int,
-) -> int:
-    """Find the sentence-ending word position closest to target_end within [min_end, max_end]."""
-    best_end: int | None = None
-    best_distance: int | None = None
+def split_into_sentences(text: str, max_sentence_words: int = 100) -> list[str]:
+    """Split normalized Uzbek text into sentences, subdividing run-on sentences exceeding max_sentence_words."""
+    cleaned = normalize_uzbek_text(text)
+    if not cleaned:
+        return []
 
-    for idx in range(min_end, max_end + 1):
-        word = words[idx - 1]
-        if word.endswith(SENTENCE_END_CHARS):
-            distance = abs(idx - target_end)
-            if best_distance is None or distance < best_distance:
-                best_distance = distance
-                best_end = idx
+    raw_sentences = [s.strip() for s in SENTENCE_SPLIT_RE.split(cleaned) if s.strip()]
+    sentences: list[str] = []
 
-    return best_end if best_end is not None else target_end
+    for sent in raw_sentences:
+        words = sent.split()
+        if len(words) <= max_sentence_words:
+            sentences.append(sent)
+            continue
+
+        # Subdivide oversized clauses on semicolons first, then word windows if still too long
+        clauses = [c.strip() for c in re.split(r"(?<=;)\s+", sent) if c.strip()]
+        for clause in clauses:
+            c_words = clause.split()
+            if len(c_words) <= max_sentence_words:
+                sentences.append(clause)
+            else:
+                step = max(1, max_sentence_words - 15)
+                for pos in range(0, len(c_words), step):
+                    window = c_words[pos : pos + max_sentence_words]
+                    if window:
+                        sentences.append(" ".join(window))
+                    if pos + max_sentence_words >= len(c_words):
+                        break
+
+    return sentences
 
 
 def chunk_page_text(
     text: str,
     page_number: int,
-    target_words: int = 200,
-    max_words: int = 250,
-    overlap_words: int = 30,
+    min_words: int = 60,
+    max_words: int = 100,
+    sentence_overlap: int = 1,
 ) -> list[TextChunk]:
-    """Split a single page's text into ~150-250 word chunks with ~30-word overlap."""
-    if target_words <= 0:
-        raise ValueError("target_words must be positive.")
-    if overlap_words < 0 or overlap_words >= target_words:
-        raise ValueError("overlap_words must satisfy 0 <= overlap_words < target_words.")
-    if max_words < target_words:
-        max_words = target_words
+    """Group page sentences into ~min_words..max_words chunks with ~sentence_overlap overlap."""
+    if min_words <= 0 or max_words <= 0:
+        raise ValueError("min_words and max_words must be positive.")
+    if max_words < min_words:
+        max_words = min_words
+    if sentence_overlap < 0:
+        raise ValueError("sentence_overlap must be non-negative.")
 
-    cleaned = normalize_uzbek_text(text)
-    if not cleaned:
+    sentences = split_into_sentences(text, max_sentence_words=max_words)
+    if not sentences:
         return []
 
-    words = cleaned.split()
-    total_words = len(words)
-    if total_words == 0:
-        return []
+    sent_word_counts = [len(s.split()) for s in sentences]
+    total_sentences = len(sentences)
 
-    min_chunk_words = max(overlap_words + 1, int(target_words * 0.75))  # 150 for target=200
     chunks: list[TextChunk] = []
     start = 0
     chunk_idx = 0
 
-    while start < total_words:
-        remaining = total_words - start
-        if remaining <= max_words:
-            chunk_words = words[start:]
-            chunks.append(
-                TextChunk(
-                    page_number=page_number,
-                    chunk_index=chunk_idx,
-                    text=" ".join(chunk_words),
-                    word_count=len(chunk_words),
-                )
-            )
+    while start < total_sentences:
+        end = start
+        current_words = sent_word_counts[start]
+
+        while end + 1 < total_sentences:
+            next_words = sent_word_counts[end + 1]
+            remaining_after = sum(sent_word_counts[end + 1 :])
+
+            # Absorb tiny trailing tail at end of page instead of leaving a micro-chunk
+            if remaining_after < max(20, min_words // 3) and current_words + remaining_after <= max_words + 25:
+                end = total_sentences - 1
+                current_words += remaining_after
+                break
+
+            if current_words < min_words:
+                if current_words + next_words <= max_words:
+                    end += 1
+                    current_words += next_words
+                    continue
+                # If current chunk is still very tiny (< half min_words), allow slight overflow
+                if current_words < max(20, min_words // 2) and current_words + next_words <= max_words + 30:
+                    end += 1
+                    current_words += next_words
+                break
+
+            # Already >= min_words: add another sentence only if it stays comfortably within max_words
+            if current_words + next_words <= int(min_words + (max_words - min_words) * 0.65):
+                end += 1
+                current_words += next_words
+                continue
             break
 
-        min_end = min(total_words, start + min_chunk_words)
-        target_end = min(total_words, start + target_words)
-        max_end = min(total_words, start + max_words)
-
-        end = _find_sentence_boundary(words, min_end, target_end, max_end)
-        chunk_words = words[start:end]
+        chunk_text = " ".join(sentences[start : end + 1])
         chunks.append(
             TextChunk(
                 page_number=page_number,
                 chunk_index=chunk_idx,
-                text=" ".join(chunk_words),
-                word_count=len(chunk_words),
+                text=chunk_text,
+                word_count=len(chunk_text.split()),
             )
         )
         chunk_idx += 1
 
-        next_start = end - overlap_words
-        if next_start <= start:
-            next_start = start + 1
-        start = next_start
+        if end >= total_sentences - 1:
+            break
+
+        span = end - start + 1
+        if sentence_overlap > 0 and span > sentence_overlap:
+            start = end - sentence_overlap + 1
+        else:
+            start = end + 1
 
     return chunks
 
 
 def chunk_extracted_pages(
     pages: Iterable[PageText],
-    target_words: int = 200,
-    max_words: int = 250,
-    overlap_words: int = 30,
+    min_words: int = 60,
+    max_words: int = 100,
+    sentence_overlap: int = 1,
 ) -> list[TextChunk]:
     """Chunk each extracted page independently so chunks never cross page boundaries."""
     all_chunks: list[TextChunk] = []
@@ -127,9 +158,9 @@ def chunk_extracted_pages(
         page_chunks = chunk_page_text(
             text=page.text,
             page_number=page.page_number,
-            target_words=target_words,
+            min_words=min_words,
             max_words=max_words,
-            overlap_words=overlap_words,
+            sentence_overlap=sentence_overlap,
         )
         all_chunks.extend(page_chunks)
     return all_chunks
