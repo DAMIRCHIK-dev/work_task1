@@ -55,13 +55,15 @@ docker compose exec web pytest -v
   - Indeks sifatida IVFFlat o'rniga **HNSW** (`vector_cosine_ops`, `m=16`, `ef_construction=64`) tanlandi: IVFFlat bo'sh jadvalda klaster o'qita olmaydi, HNSW esa bo'sh bazada ham darhol ishlaydi va yangi PDF lar yuklanganda yuqori aniqlikni saqlaydi.
 - **Matn ajratish va O'zbek matnini normallashtirish (`PyMuPDF` + `normalization.py`):**
   - `PyMuPDF` (`fitz`) har bir PDF faylni **sahifama-sahifa** o'qiydi, natijada har bir bo'lakning aniq bet raqami saqlanadi. Skaner qilingan matnsiz PDF lar `"Xato"` statusiga o'tkazilib, *"PDF ichida matn topilmadi (skaner qilingan bo'lishi mumkin)"* sababi ko'rsatiladi.
-  - `normalize_uzbek_text()` barcha 12 xil apostrof ko'rinishlarini (`‘`, `’`, `ʻ`, `ʼ`, `` ` ``, `´`, `ʹ`, `′`) yagona `'` belgisiga keltiradi, satr ko'chirishdagi bo'g'in tirelarini (`hisob-\nlanadi` → `hisoblanadi`) tiklaydi va sonli tartib tirelarini (`154-modda`) saqlab qoladi.
+  - `normalize_uzbek_text()` barcha 12 xil apostrof ko'rinishlarini (`‘`, `’`, `ʻ`, `ʼ`, `` ` ``, `´`, `ʹ`, `′`) yagona `'` belgisiga keltiradi, lotin so'zlari ichiga adashib terilgan kirill harf-egizaklarini (`yоzmа` → `yozma`, `О'zbekistоn` → `O'zbekiston`) tuzatadi, satr ko'chirishdagi bo'g'in tirelarini (`hisob-\nlanadi` → `hisoblanadi`) tiklaydi va sonli tartib tirelarini (`154-modda`) saqlab qoladi.
 - **Gaplarga asoslangan sahifa-ichki Chunking (`services/chunking.py`):**
   - Katta (200+ so'zli) bo'laklarda bitta paragraf ichiga 3–4 xil mavzu aralashib ketib, qisqa aniq qoidaning vektor markazi suyulib qoladi (topical dilution). Shu sababli har bir sahifa matni gaplarga ajratilib, **`~60–100` so'zli** (`CHUNK_WORDS_MIN=60`, `CHUNK_WORDS_MAX=100`) bo'laklarga **`~1` gap overlap** bilan guruhlanadi va **hech qachon sahifa chegarasidan o'tmaydi**.
   - Natijalar sahifasida kontekst to'liq o'qilishi uchun topilgan eng yaxshi bo'lakka o'sha sahifadagi **qo'shni gap** ham qo'shib kengroq parcha ko'rsatiladi.
 - **Fon rejimidagi qayta ishlash (`worker`) va DF/IDF asosidagi Gibrid qidiruv:**
   - `web` yuklangan PDF larni `pending` holatda saqlab darhol javob qaytaradi; alohida `worker` (`python manage.py process_documents`) PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` yordamida fonda vektorlaydi.
   - Gibrid qidiruvda o'zbek tilidagi yordamchi/so'roq stop-so'zlar (`qanday`, `bor`, `qancha`, `necha`, `nima`, `va`, `uchun`, `bilan` va b.) hamda korpusda juda ko'p uchraydigan umumiy so'zlar (`df / N > KEYWORD_MAX_DF_RATIO`, default `0.18`, masalan barcha bo'laklarda takrorlanuvchi *"mehnat"*, *"xodim"*) e'tibordan chiqariladi — **faqat noyob (past DF li) mos so'z o'zaklariga** IDF vaznli ustama beriladi va parchada faqat stop-so'z bo'lmagan mosliklar `<mark>` bilan yoritiladi.
+- **Qo'shimcha imkoniyat — Oflayn Extractive QA ("✨ Aniq javob", `services/qa.py`):**
+  - Foydalanuvchi savol shaklida qidiruv berganda (masalan, *"nutqning eng kichik birligi nima"*, *"kim yozgan"*, *"nechta yo'nalish"*), ochiq manbali ko'p tilli `timpal0l/mdeberta-v3-base-squad2` modeli (Docker build vaqtida oflayn keshga yuklab olingan) topilgan eng mos bo'laklar ichidan aynan javob bo'lgan so'z yoki iborani ajratib oladi va Top-10 ro'yxat tepasida manba sahifasi bilan birga ko'rsatadi (javobsiz test savollari va mundarija betlari avtomatik filtrlanadi).
 
 ---
 
@@ -100,55 +102,52 @@ docker compose exec web pytest -v
 
 ## 4. Test so'rovlari va natijalar
 
-> **Izoh:** Quyida tizimni haqiqiy o'zbek tilidagi PDF hujjatlarda sinash uchun 5 ta test so'rovi va `docs/screenshots/` katalogidagi skrinshot joylari tayyorlab qo'yilgan. Hujjatlarni yuklagach, haqiqiy skrinshotlarni `docs/screenshots/` ichiga joylashtiring va jadvaldagi placeholder kataklarini haqiqiy chiqqan natijalar bilan to'ldiring.
-
-### Yuklangan hujjatlar ro'yxati sahifasi
-![Yuklangan hujjatlar sahifasi](docs/screenshots/00_documents.png)
+Quyida 269 sahifali o'zbek tilidagi o'quv qo'llanma (`4R83AzTj8NdPaQP.pdf`, 1 220 ta matn bo'lagi) ustida bajarilgan 5 ta real qidiruv so'rovi va tizim qaytargan natijalar keltirilgan.
 
 ---
 
-### 1-so'rov (Sinonim / parafraza qidiruvi): `"ish haqi qanday hisoblanadi"`
-- **Tekshirilayotgan holat:** So'rovda *"ish haqi"* deyilgan bo'lsa-da, *"mehnatga haq to'lash"*, *"oylik maosh"* yoki *"tarif stavkasi"* haqidagi bo'laklarni topish.
-- **Eng yuqori natija:** `[FAYL_NOMI.pdf]` — `[BET]`-bet — **`[XX.X]%`** (`cos: [0.XXXX]`)
-- **Topilgan matn parchasi:** `[HAQIQIY NATIJA MATN PARCHASINI SHU YERGA QO'YING]`
+### 1-so'rov: `"lug'at ustida ishlash metodikasi nechta yo'nalishni ko'zda tutadi"`
+- **✨ Aniq javob:** **`to'rt`** (`4R83AzTj8NdPaQP.pdf` · `7-bet`)
+- **Top-1 natija:** `4R83AzTj8NdPaQP.pdf` — `7-bet` — **`76.3%` o'xshash**
+- **Topilgan matn parchasi:** *"Maktabda lug'at ustida ishlash metodikasi **to'rt** asosiy yo'nalishni ko'zda tutadi: 1. O'quvchilar lug'atini boyitish, ya'ni yangi so'zlarni, shuningdek, bolalar lug'atida bo'lgan ayrim so'zlarning yangi ma'nolarini o'zlashtirish..."*
 
-![1-so'rov natijasi](docs/screenshots/01_query_1.png)
-
----
-
-### 2-so'rov (Tushuncha va muddat qidiruvi): `"xodim har yilgi mehnat ta'tiliga qachon chiqishi mumkin"`
-- **Tekshirilayotgan holat:** Savol shaklidagi tabiiy jumladan ta'til berish muddati va tartibi yozilgan moddani topish.
-- **Eng yuqori natija:** `[FAYL_NOMI.pdf]` — `[BET]`-bet — **`[XX.X]%`** (`cos: [0.XXXX]`)
-- **Topilgan matn parchasi:** `[HAQIQIY NATIJA MATN PARCHASINI SHU YERGA QO'YING]`
-
-![2-so'rov natijasi](docs/screenshots/02_query_2.png)
+![1-so'rov natijasi](docs/screenshots/01_query_lugat_metodikasi.jpg)
 
 ---
 
-### 3-so'rov (Apostrof farqlari tekshiruvi): `"o‘qituvchilar va ta’lim muassasalari huquqlari"`
-- **Tekshirilayotgan holat:** So'rovda egri apostroflar (`o‘`, `ta’`) kiritilganda ham normallashtirish orqali har qanday shriftdagi PDF matni bilan to'g'ri moslashish.
-- **Eng yuqori natija:** `[FAYL_NOMI.pdf]` — `[BET]`-bet — **`[XX.X]%`** (`cos: [0.XXXX]`)
-- **Topilgan matn parchasi:** `[HAQIQIY NATIJA MATN PARCHASINI SHU YERGA QO'YING]`
+### 2-so'rov: `"nutqning eng kichik birligi nima"`
+- **✨ Aniq javob:** **`tovush`** (`4R83AzTj8NdPaQP.pdf` · `16-bet`)
+- **Top-1 natija:** `4R83AzTj8NdPaQP.pdf` — `16-bet` — **`94.2%` o'xshash**
+- **Topilgan matn parchasi:** *"Nutqning eng kichik bo'lagi tovush sanaladi. Tovush tilning eng kichik (minimal) birligi fonema, nutqning eng kichik (minimal) birligi **tovush** hisoblanadi."*
 
-![3-so'rov natijasi](docs/screenshots/03_query_3.png)
-
----
-
-### 4-so'rov (Jarayon / sabab qidiruvi): `"shartnomani muddatidan oldin bekor qilish shartlari"`
-- **Tekshirilayotgan holat:** Umumiy ma'nodagi ibora orqali shartnomani tugatish yoki bekor qilish bandlarini topish.
-- **Eng yuqori natija:** `[FAYL_NOMI.pdf]` — `[BET]`-bet — **`[XX.X]%`** (`cos: [0.XXXX]`)
-- **Topilgan matn parchasi:** `[HAQIQIY NATIJA MATN PARCHASINI SHU YERGA QO'YING]`
-
-![4-so'rov natijasi](docs/screenshots/04_query_4.png)
+![2-so'rov natijasi](docs/screenshots/02_query_nutq_birligi.png)
 
 ---
 
-### 5-so'rov (Aniq atama / gibrid qidiruv): `"soliq stavkasi va imtiyozlar"`
-- **Tekshirilayotgan holat:** Vektorli ma'no + PostgreSQL Full-Text gibrid ustamasi va `<mark>` so'z yoritilishi ishlashini tekshirish.
-- **Eng yuqori natija:** `[FAYL_NOMI.pdf]` — `[BET]`-bet — **`[XX.X]%`** (`cos: [0.XXXX]`)
-- **Topilgan matn parchasi:** `[HAQIQIY NATIJA MATN PARCHASINI SHU YERGA QO'YING]`
+### 3-so'rov: `"muammoli o'qitish metodiga kim asos solgan"`
+- **✨ Aniq javob:** **`Dyun`** (`4R83AzTj8NdPaQP.pdf` · `43-bet`)
+- **Top-1 natija:** `4R83AzTj8NdPaQP.pdf` — `43-bet` — **`99.6%` o'xshash**
+- **Topilgan matn parchasi:** *"Muammoli o'qitish metodiga amerikalik pedagog va psixolog **Dyun** 1894-yilda asos solgan. Bu metodning maqsadi ilmiy tushunchalarni o'zlashtirishga yordam berishgina emas, balki o'quvchilarning bilish qobiliyatini ham rivojlantirish..."*
 
-![5-so'rov natijasi](docs/screenshots/05_query_5.png)
+![3-so'rov natijasi](docs/screenshots/03_query_muammoli_oqitish.jpg)
+
+---
+
+### 4-so'rov: `"Devonu lug'atit-turk kim yozgan"`
+- **✨ Aniq javob:** **`Mahmud Qoshg'ariyning`** (`4R83AzTj8NdPaQP.pdf` · `5-bet`)
+- **Top-1 natija:** `4R83AzTj8NdPaQP.pdf` — `5-bet` — **`79.1%` o'xshash**
+- **Topilgan matn parchasi:** *"**Mahmud Qoshg'ariyning** XI asrda yozgan “Devonu lug'atit-turk”, shuningdek, XVI asrda Usmonli turk tilida yaratilgan “Abushqa” lug'ati misol bo'la oladi."*
+
+![4-so'rov natijasi](docs/screenshots/04_query_devonu_lugat.jpg)
+
+---
+
+### 5-so'rov: `"intonatsiya nima"`
+- **✨ Aniq javob:** **`nutqning ritmik va ohangdor tarkibiy qismlarining majmui`** (`4R83AzTj8NdPaQP.pdf` · `81-bet`)
+- **Top-1 natija:** `4R83AzTj8NdPaQP.pdf` — `81-bet` — **`100.0%` o'xshash**
+- **Topilgan matn parchasi:** *"Intonatsiya lotincha “intonatio” so'zidan kelib chiqqan bo'lib, bu “baland ovoz bilan talaffuz qilish” degan ma'noni anglatadi. Intonatsiya – bu **nutqning ritmik va ohangdor tarkibiy qismlarining majmui**."*
+
+![5-so'rov natijasi](docs/screenshots/05_query_intonatsiya.jpg)
 
 ---
 
