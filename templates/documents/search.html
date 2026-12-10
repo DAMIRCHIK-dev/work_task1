@@ -70,7 +70,7 @@
                     </span>
                 </div>
                 <p class="result-snippet">{{ result.highlighted_snippet }}</p>
-                {% if result.text != result.snippet %}
+                {% if result.text not in result.snippet %}
                     <details style="margin-top: 0.55rem;">
                         <summary class="muted" style="cursor: pointer; font-size: 0.85rem;">To'liq matn bo'lagini ko'rish</summary>
                         <p class="result-snippet" style="margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px dashed var(--border);">

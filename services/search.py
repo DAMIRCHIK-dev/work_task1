@@ -15,6 +15,7 @@ from django.utils.safestring import SafeString, mark_safe
 from pgvector.django import CosineDistance
 
 from documents.models import Document, DocumentChunk
+from services.chunking import split_into_sentences
 from services.embedding import EmbeddingProvider, get_embedding_service
 from services.normalization import normalize_uzbek_text
 
@@ -307,8 +308,42 @@ def _compute_rare_keyword_score(text: str, rare_stem_idfs: list[tuple[str, float
     return min(1.0, matched_idf / total_idf)
 
 
-def build_snippet(text: str, terms: list[str], max_chars: int = 520) -> str:
-    """Extract a readable snippet centered near the first matched query term if long."""
+def expand_with_neighbor_sentence(
+    chunk_text: str,
+    prev_chunk_text: str | None = None,
+    next_chunk_text: str | None = None,
+) -> str:
+    """Return the winning chunk expanded with up to 1 non-overlapping neighboring sentence."""
+    core_sentences = split_into_sentences(chunk_text, max_sentence_words=200)
+    if not core_sentences:
+        return chunk_text
+
+    core_norm = {s.strip() for s in core_sentences}
+    parts: list[str] = []
+
+    if prev_chunk_text:
+        prev_sents = [
+            s for s in split_into_sentences(prev_chunk_text, max_sentence_words=200)
+            if s.strip() not in core_norm and s.strip() not in chunk_text
+        ]
+        if prev_sents:
+            parts.append(prev_sents[-1])
+
+    parts.append(chunk_text)
+
+    if next_chunk_text:
+        next_sents = [
+            s for s in split_into_sentences(next_chunk_text, max_sentence_words=200)
+            if s.strip() not in core_norm and s.strip() not in chunk_text
+        ]
+        if next_sents:
+            parts.append(next_sents[0])
+
+    return " ".join(parts)
+
+
+def build_snippet(text: str, terms: list[str], max_chars: int = 960) -> str:
+    """Extract a readable wider snippet centered near matched query terms if very long."""
     if len(text) <= max_chars:
         return text
 
@@ -348,13 +383,22 @@ def highlight_snippet(snippet: str, terms: list[str]) -> SafeString:
     if not snippet:
         return mark_safe("")
 
-    clean_terms = [t for t in terms if t.lower() not in UZBEK_QUERY_STOPWORDS]
+    clean_terms: list[str] = []
+    for raw_term in terms:
+        low = raw_term.lower().strip("'")
+        if not low or low in UZBEK_QUERY_STOPWORDS:
+            continue
+        stem = _term_stem(low)
+        if stem in UZBEK_QUERY_STOPWORDS:
+            continue
+        clean_terms.append(low)
+
     if not clean_terms:
         return mark_safe(escape(snippet))
 
     patterns: list[str] = []
-    for term in sorted(clean_terms, key=len, reverse=True):
-        stem = re.escape(_term_stem(term.lower()))
+    for term in sorted(set(clean_terms), key=len, reverse=True):
+        stem = re.escape(_term_stem(term))
         if term.isdigit():
             patterns.append(rf"\b{stem}\b")
         else:
@@ -387,6 +431,62 @@ def _cosine_similarity_py(vec_a: list[float], vec_b: list[float]) -> float:
     return max(-1.0, min(1.0, dot / (norm_a * norm_b)))
 
 
+def _fetch_neighbor_map(chunks: list[DocumentChunk]) -> dict[tuple[int, int, int], str]:
+    """Fetch immediate same-page neighbor chunk texts in a single SQL query."""
+    if not chunks:
+        return {}
+
+    neighbor_q = Q()
+    for ch in chunks:
+        indices = [ch.chunk_index + 1]
+        if ch.chunk_index > 0:
+            indices.append(ch.chunk_index - 1)
+        neighbor_q |= Q(
+            document_id=ch.document_id,
+            page_number=ch.page_number,
+            chunk_index__in=indices,
+        )
+
+    rows = DocumentChunk.objects.filter(neighbor_q).values_list(
+        "document_id", "page_number", "chunk_index", "text"
+    )
+    return {(doc_id, page_no, c_idx): txt for doc_id, page_no, c_idx, txt in rows}
+
+
+def _finalize_top_results(
+    ranked_items: list[tuple[DocumentChunk, float, float, float]],
+    display_terms: list[str],
+) -> list[SearchResult]:
+    """Build SearchResult objects for Top-K chunks with neighbor-sentence wider snippets."""
+    top_chunks = [item[0] for item in ranked_items]
+    neighbor_map = _fetch_neighbor_map(top_chunks)
+
+    results: list[SearchResult] = []
+    for chunk, raw_cosine, keyword_score, effective_score in ranked_items:
+        prev_text = neighbor_map.get((chunk.document_id, chunk.page_number, chunk.chunk_index - 1))
+        next_text = neighbor_map.get((chunk.document_id, chunk.page_number, chunk.chunk_index + 1))
+        wider_text = expand_with_neighbor_sentence(chunk.text, prev_text, next_text)
+        snippet = build_snippet(wider_text, display_terms)
+        highlighted = highlight_snippet(snippet, display_terms)
+
+        results.append(
+            SearchResult(
+                chunk_id=chunk.id,
+                document_id=chunk.document_id,
+                filename=chunk.document.original_filename,
+                page_number=chunk.page_number,
+                text=chunk.text,
+                snippet=snippet,
+                highlighted_snippet=highlighted,
+                raw_similarity=round(raw_cosine, 4),
+                keyword_score=round(keyword_score, 4),
+                effective_score=round(effective_score, 4),
+                similarity_percent=cosine_to_percent(effective_score),
+            )
+        )
+    return results
+
+
 def _search_non_postgres_fallback(
     ready_chunks,
     query_vector: list[float],
@@ -397,7 +497,7 @@ def _search_non_postgres_fallback(
     top_k: int,
 ) -> list[SearchResult]:
     """In-memory vector + rare-keyword scoring used only when running tests on SQLite."""
-    results: list[SearchResult] = []
+    scored: list[tuple[DocumentChunk, float, float, float]] = []
 
     for chunk in ready_chunks:
         emb = chunk.embedding
@@ -412,28 +512,10 @@ def _search_non_postgres_fallback(
             else 0.0
         )
         effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
-        snippet = build_snippet(chunk.text, highlight_terms or terms)
-        results.append(
-            SearchResult(
-                chunk_id=chunk.id,
-                document_id=chunk.document_id,
-                filename=chunk.document.original_filename,
-                page_number=chunk.page_number,
-                text=chunk.text,
-                snippet=snippet,
-                highlighted_snippet=highlight_snippet(snippet, highlight_terms or terms),
-                raw_similarity=round(raw_cosine, 4),
-                keyword_score=round(keyword_score, 4),
-                effective_score=round(effective_score, 4),
-                similarity_percent=cosine_to_percent(effective_score),
-            )
-        )
+        scored.append((chunk, raw_cosine, keyword_score, effective_score))
 
-    results.sort(
-        key=lambda item: (item.effective_score, item.raw_similarity),
-        reverse=True,
-    )
-    return results[:top_k]
+    scored.sort(key=lambda item: (item[3], item[1]), reverse=True)
+    return _finalize_top_results(scored[:top_k], highlight_terms or terms)
 
 
 def search_documents(
@@ -507,7 +589,7 @@ def search_documents(
     )
 
     display_terms = rare_terms if rare_terms else terms
-    results: list[SearchResult] = []
+    scored: list[tuple[DocumentChunk, float, float, float]] = []
     for chunk in scored_qs:
         raw_cosine = max(-1.0, min(1.0, 1.0 - float(chunk.distance)))
         keyword_score = (
@@ -515,31 +597,8 @@ def search_documents(
             if kw_weight > 0
             else 0.0
         )
-
         effective_score = min(1.0, raw_cosine + kw_weight * keyword_score)
-        similarity_pct = cosine_to_percent(effective_score)
+        scored.append((chunk, raw_cosine, keyword_score, effective_score))
 
-        snippet = build_snippet(chunk.text, display_terms)
-        highlighted = highlight_snippet(snippet, display_terms)
-
-        results.append(
-            SearchResult(
-                chunk_id=chunk.id,
-                document_id=chunk.document_id,
-                filename=chunk.document.original_filename,
-                page_number=chunk.page_number,
-                text=chunk.text,
-                snippet=snippet,
-                highlighted_snippet=highlighted,
-                raw_similarity=round(raw_cosine, 4),
-                keyword_score=round(keyword_score, 4),
-                effective_score=round(effective_score, 4),
-                similarity_percent=similarity_pct,
-            )
-        )
-
-    results.sort(
-        key=lambda item: (item.effective_score, item.raw_similarity),
-        reverse=True,
-    )
-    return results[:top_k]
+    scored.sort(key=lambda item: (item[3], item[1]), reverse=True)
+    return _finalize_top_results(scored[:top_k], display_terms)
