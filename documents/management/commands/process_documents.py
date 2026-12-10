@@ -12,7 +12,7 @@ from django.conf import settings
 from django.core.management.base import BaseCommand, CommandParser
 from django.db import close_old_connections
 
-from services.embedding import get_embedding_service
+from services.embedding import warmup_embedding_service
 from services.processor import (
     claim_next_pending_document,
     process_document,
@@ -54,9 +54,9 @@ class Command(BaseCommand):
             format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
         )
 
-        # Preload singleton embedding model once at worker process startup
-        self.stdout.write("Embedding modeli yuklanmoqda...")
-        embedder = get_embedding_service()
+        # Preload and warm up singleton embedding model once at worker process startup
+        self.stdout.write("Embedding modeli yuklanmoqda va qizdirilmoqda...")
+        embedder = warmup_embedding_service()
         self.stdout.write(
             self.style.SUCCESS(
                 f"Embedding modeli tayyor: {embedder.model_name} ({embedder.expected_dim} o'lcham)"

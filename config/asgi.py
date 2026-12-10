@@ -1,4 +1,4 @@
-"""ASGI config for Uzbek PDF semantic search project."""
+"""ASGI config with startup embedding model warmup."""
 import os
 
 from django.core.asgi import get_asgi_application
@@ -6,3 +6,8 @@ from django.core.asgi import get_asgi_application
 os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
 
 application = get_asgi_application()
+
+if os.getenv("WARMUP_EMBEDDING_ON_STARTUP", "1").lower() in {"1", "true", "yes"}:
+    from services.embedding import warmup_embedding_service
+
+    warmup_embedding_service()

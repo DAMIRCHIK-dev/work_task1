@@ -118,3 +118,12 @@ class EmbeddingService:
 def get_embedding_service() -> EmbeddingService:
     """Convenience accessor for the process-wide singleton EmbeddingService."""
     return EmbeddingService.get_instance()
+
+
+def warmup_embedding_service() -> EmbeddingService:
+    """Load the singleton model and run one dummy inference pass at process startup."""
+    service = EmbeddingService.get_instance()
+    service.embed_query("mehnat kodeksi")
+    logger.info("Embedding model warmup completed for '%s'.", service.model_name)
+    return service
+
