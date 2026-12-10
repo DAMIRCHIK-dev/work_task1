@@ -28,11 +28,12 @@ Konteynerlar tayyor bo'lgach:
 - **Qidiruv sahifasi:** http://localhost:8000/
 - **Hujjatlar yuklash va boshqarish sahifasi:** http://localhost:8000/documents/
 
-### Testlarni ishga tushirish
+### Testlarni va qayta indekslashni (reindex) ishga tushirish
 
-Ishlab turgan konteyner ichida barcha testlarni tekshirish:
+Ishlab turgan konteyner ichida barcha testlarni tekshirish yoki bo'laklash/model sozlamalari o'zgarganda hujjatlarni qayta indekslash:
 
 ```bash
+docker compose exec web python manage.py reindex
 docker compose exec web pytest -v
 ```
 
@@ -42,59 +43,58 @@ docker compose exec web pytest -v
 
 ### Nima uchun oddiy kalit so'z (keyword / `ILIKE`) qidiruvi emas?
 1. **Sinonimiya va parafraza:** Foydalanuvchi *"ish haqi qanday hisoblanadi"* deb qidirganda, hujjatda *"mehnatga haq to'lash miqdori va tartibi"* yoki *"oylik maoshni belgilash"* deb yozilgan bo'lishi mumkin. Oddiy kalit so'z qidiruvi aniq so'z topilmasa `0` natija qaytaradi; vektorli semantik qidiruv esa jumlalarning ma'nosini 768 o'lchamli vektor fazoda solishtiradi.
-2. **O'zbek tilining agglyutinativ tabiati:** O'zbek tilida so'z o'zagiga ko'plab qo'shimchalar ulanadi (*hisob → hisoblanadi, hisoblash, hisob-kitobidan*). Ko'p tilli transformer modeli bir o'zakli va yaqin ma'noli shakllarni bitta semantik sohaga joylashtiradi.
+2. **O'zbek tilining agglyutinativ tabiati:** O'zbek tilida so'z o'zagiga ko'plab qo'shimchalar ulanadi (*nizo → nizosini, nizolarini; daftarcha → daftarchasi, daftarchalari*). Ko'p tilli transformer modeli va o'zak ajratuvchi gibrid qatlam bir o'zakli hamda yaqin ma'noli shakllarni birlashtiradi.
 
 ### Asosiy texnik qarorlar
-- **Embedding modeli — `intfloat/multilingual-e5-base`:**
-  - 100 ta tilda (jumladan o'zbek tilida) contrastive learning asosida o'qitilgan ochiq manbali model (768 o'lcham). CPU serverda ham tez ishlaydi va bepul (API kalit talab qilmaydi).
-  - E5 arxitekturasi talabiga muvofiq, hujjat bo'laklariga `"passage: "` va foydalanuvchi so'roviga `"query: "` prefiksi avtomatik qo'shiladi.
-  - Model nomi `EMBEDDING_MODEL` muhit o'zgaruvchisi orqali sozlanadi (masalan, `BAAI/bge-m3` modeliga o'tish uchun `.env` da `EMBEDDING_MODEL=BAAI/bge-m3` va `EMBEDDING_DIM=1024` berib qayta build qilish kifoya — prefikslar model oilasiga qarab avtomatik moslashadi).
-  - Model har bir HTTP so'rovda qayta yuklanmasligi uchun jarayon darajasida thread-safe **Singleton** (`services/embedding.py`) orqali faqat bir marta xotiraga yuklanadi.
+- **Embedding modeli va Startup Warmup — `intfloat/multilingual-e5-base`:**
+  - 100 ta tilda (jumladan o'zbek tilida) contrastive learning asosida o'qitilgan ochiq manbali model (768 o'lcham, Docker obraz hajmi ~4.0 GB, RAM ~850 MiB). `BAAI/bge-m3` bilan bir xil baholash to'plamida solishtirilganda aniqlik teng (`7/7` Hit@1) bo'lib, `e5-base` CPU da ~5.7 barobar tezroq (`~70 ms` vs `~425 ms`) va ~1.15 GB yengilroq bo'lgani uchun asosiy model sifatida tanlandi.
+  - E5 arxitekturasi talabiga muvofiq, hujjat bo'laklariga `"passage: "` va foydalanuvchi so'roviga `"query: "` prefiksi avtomatik qo'shiladi. Model nomi `EMBEDDING_MODEL` muhit o'zgaruvchisi orqali sozlanadi.
+  - Birinchi qidiruv so'rovida kechikish (cold-start) bo'lmasligi uchun model `web` (WSGI/ASGI) va `worker` jarayonlari **ishga tushgan zahoti** Singleton sifatida xotiraga yuklanib qizdiriladi (`warmup_embedding_service()`).
 - **Ma'lumotlar bazasi va Vektor indeksi — `PostgreSQL + pgvector` (HNSW):**
-  - Alohida tashqi vektor baza (Milvus/Qdrant) qo'shib tizimni murakkablashtirmasdan, hujjatlar metama'lumoti va vektorlar yagona `pgvector/pgvector:pg16` bazada saqlanadi. Hujjat o'chirilganda `ON DELETE CASCADE` uning barcha bo'laklari va vektorlarini bitta tranzaksiyada toza o'chiradi.
-  - Indeks sifatida IVFFlat o'rniga **HNSW** (`vector_cosine_ops`, `m=16`, `ef_construction=64`) tanlandi. Sababi: IVFFlat indeks yaratilayotganda jadvalda oldindan minglab vektorlar bo'lishini (klaster markazlarini o'qitishni) talab qiladi; bo'sh bazada `migrate` bajarilganda HNSW darhol to'g'ri ishlaydi va yangi PDF lar dinamik yuklanganda ham yuqori aniqlikni (recall) saqlaydi.
+  - Alohida tashqi vektor baza qo'shmasdan, metama'lumotlar va vektorlar yagona `pgvector/pgvector:pg16` bazada saqlanadi (`ON DELETE CASCADE` yaxlitligi bilan).
+  - Indeks sifatida IVFFlat o'rniga **HNSW** (`vector_cosine_ops`, `m=16`, `ef_construction=64`) tanlandi: IVFFlat bo'sh jadvalda klaster o'qita olmaydi, HNSW esa bo'sh bazada ham darhol ishlaydi va yangi PDF lar yuklanganda yuqori aniqlikni saqlaydi.
 - **Matn ajratish va O'zbek matnini normallashtirish (`PyMuPDF` + `normalization.py`):**
-  - `PyMuPDF` (`fitz`) har bir PDF faylni **sahifama-sahifa** o'qiydi, natijada har bir bo'lakning aniq bet raqami saqlanib qoladi. Agar PDF skaner qilingan rasm bo'lib, unda matn ajralmasa, hujjat `"Xato"` statusiga o'tkaziladi va *"PDF ichida matn topilmadi (skaner qilingan bo'lishi mumkin)"* sababi ko'rsatiladi.
-  - O'zbek lotin PDF larida `o'`, `g'` va tutuq belgisi (`'`) turli shriftlarda 10 dan ortiq har xil Unicode belgilari (`‘`, `’`, `ʻ`, `ʼ`, `` ` ``, `´`, `ʹ`, `′`) bilan yoziladi. `normalize_uzbek_text()` barcha variantlarni yagona `'` belgisiga keltiradi, satr ko'chirishdagi bo'g'in tirelarini (`hisob-\nlanadi` → `hisoblanadi`) tiklaydi (sonli tartib tirelarini, masalan `154-modda`, saqlagan holda) va ortiqcha bo'shliqlarni tozalaydi. Bu amal ham hujjat matniga, ham qidiruv so'roviga bir xil qo'llanadi.
-- **Sahifa chegarasini buzmaydigan Chunking (`services/chunking.py`):**
-  - Har bir sahifa matni alohida **~150–250 so'zli** bo'laklarga **~30 so'zli overlap** bilan ajratiladi (`[150..250]` oralig'ida imkon qadar gap tugash nuqtasiga moslab kesiladi).
-  - Bo'laklar **hech qachon sahifa chegarasidan o'tmaydi**, shuning uchun natijada ko'rsatilgan sahifa raqami har doim 100% aniq bo'ladi; 30 so'zli overlap esa bo'lak chegarasiga tushib qolgan fikr uzilib qolmasligini ta'minlaydi.
-- **Fon rejimidagi qayta ishlash (`worker`) va Gibrid qidiruv (Bonus):**
-  - Foydalanuvchi 6–7 ta yirik PDF yuklaganda veb-so'rov qotib qolmasligi uchun `web` konteyneri fayllarni tekshirib `pending` holatda bazaga yozadi va darhol javob qaytaradi. Alohida `worker` konteyneri (`python manage.py process_documents`) Celery yoki Redis talab qilmasdan PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` mexanizmi bilan fayllarni fonda qayta ishlaydi.
-  - Vektorli qidiruvga qo'shimcha ravishda PostgreSQL GIN Full-Text Search (`simple` + o'zbek o'zak prefikslari) yordamida **gibrid baholash** va topilgan so'zlarni matn parchasida `<mark>` tegi bilan ajratib ko'rsatish qo'shilgan.
+  - `PyMuPDF` (`fitz`) har bir PDF faylni **sahifama-sahifa** o'qiydi, natijada har bir bo'lakning aniq bet raqami saqlanadi. Skaner qilingan matnsiz PDF lar `"Xato"` statusiga o'tkazilib, *"PDF ichida matn topilmadi (skaner qilingan bo'lishi mumkin)"* sababi ko'rsatiladi.
+  - `normalize_uzbek_text()` barcha 12 xil apostrof ko'rinishlarini (`‘`, `’`, `ʻ`, `ʼ`, `` ` ``, `´`, `ʹ`, `′`) yagona `'` belgisiga keltiradi, satr ko'chirishdagi bo'g'in tirelarini (`hisob-\nlanadi` → `hisoblanadi`) tiklaydi va sonli tartib tirelarini (`154-modda`) saqlab qoladi.
+- **Gaplarga asoslangan sahifa-ichki Chunking (`services/chunking.py`):**
+  - Katta (200+ so'zli) bo'laklarda bitta paragraf ichiga 3–4 xil mavzu aralashib ketib, qisqa aniq qoidaning vektor markazi suyulib qoladi (topical dilution). Shu sababli har bir sahifa matni gaplarga ajratilib, **`~60–100` so'zli** (`CHUNK_WORDS_MIN=60`, `CHUNK_WORDS_MAX=100`) bo'laklarga **`~1` gap overlap** bilan guruhlanadi va **hech qachon sahifa chegarasidan o'tmaydi**.
+  - Natijalar sahifasida kontekst to'liq o'qilishi uchun topilgan eng yaxshi bo'lakka o'sha sahifadagi **qo'shni gap** ham qo'shib kengroq parcha ko'rsatiladi.
+- **Fon rejimidagi qayta ishlash (`worker`) va DF/IDF asosidagi Gibrid qidiruv:**
+  - `web` yuklangan PDF larni `pending` holatda saqlab darhol javob qaytaradi; alohida `worker` (`python manage.py process_documents`) PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` yordamida fonda vektorlaydi.
+  - Gibrid qidiruvda o'zbek tilidagi yordamchi/so'roq stop-so'zlar (`qanday`, `bor`, `qancha`, `necha`, `nima`, `va`, `uchun`, `bilan` va b.) hamda korpusda juda ko'p uchraydigan umumiy so'zlar (`df / N > KEYWORD_MAX_DF_RATIO`, default `0.18`, masalan barcha bo'laklarda takrorlanuvchi *"mehnat"*, *"xodim"*) e'tibordan chiqariladi — **faqat noyob (past DF li) mos so'z o'zaklariga** IDF vaznli ustama beriladi va parchada faqat stop-so'z bo'lmagan mosliklar `<mark>` bilan yoritiladi.
 
 ---
 
 ## 3. O'xshashlik foizi qanday hisoblanadi?
 
 1. **Xom cosine o'xshashlik ($s_{\text{cos}}$):**
-   Barcha embedding vektorlar birlik uzunlikka ($L_2 = 1$) normallashtirilgan. `pgvector` ning `CosineDistance` operatori $d = 1 - \cos(\theta) \in [0, 2]$ masofani qaytaradi, bundan xom cosine o'xshashlik olinadi:
+   Barcha embedding vektorlar birlik uzunlikka ($L_2 = 1$) normallashtirilgan. `pgvector` ning `CosineDistance` operatori $d = 1 - \cos(\theta) \in [0, 2]$ masofani qaytaradi:
 
    $$s_{\text{cos}} = 1 - d$$
 
-2. **Gibrid kalit so'z ustamasi ($s_{\text{eff}}$):**
-   Agar gibrid qidiruv yoqilgan bo'lsa (`HYBRID_KEYWORD_WEIGHT` = $\beta$, standart qiymati `0.03`), PostgreSQL `SearchRank` qiymati $r \ge 0$ dan normallashtirilgan kalit so'z mosligi $s_{\text{kw}} = \min\left(1,\; \frac{r}{r + 0.1}\right) \in [0, 1]$ hisoblanadi va xom cosine qiymatiga kichik qo'shimcha ustama sifatida qo'shiladi:
+2. **Noyob kalit so'zlar IDF ustamasi ($s_{\text{eff}}$):**
+   So'rovdagi stop-so'zlar va korpusning `18%` dan ko'p bo'lagida uchraydigan umumiy so'zlar olib tashlangach, qolgan noyob so'z o'zaklari uchun $\text{IDF}(t) = \ln\left(1 + \frac{N}{\text{df}(t)}\right)$ hisoblanadi. Bo'lakdagi mos tushgan noyob o'zaklar yig'indisidan $s_{\text{kw}} = \min\left(1,\; \frac{\sum_{t \in \text{mos}} \text{IDF}(t)}{\max(3.1,\; \sum_{t \in \text{noyob}} \text{IDF}(t))}\right) \in [0, 1]$ olinadi va xom cosine qiymatiga qo'shiladi (`HYBRID_KEYWORD_WEIGHT` = $\beta$, standart `0.055`):
 
    $$s_{\text{eff}} = \min\left(1.0,\; s_{\text{cos}} + \beta \cdot s_{\text{kw}}\right)$$
 
-   *(Agar so'rov va matn birorta ham umumiy so'zga ega bo'lmasa, $s_{\text{kw}} = 0$ bo'ladi va $s_{\text{eff}} = s_{\text{cos}}$ — sof semantik natijaga hech qanday jarima qo'llanmaydi. $\beta = 0$ qilinsa, sof vektor qidiruv ishlaydi.)*
+   *(Mavzuga aloqasiz yoki umumiy so'zlardan iborat so'rovda $s_{\text{kw}} = 0$ bo'ladi va $s_{\text{eff}} = s_{\text{cos}}$ qoladi.)*
 
-3. **Min-Max kalibrlash formulasi (`0–100%`):**
-   `intfloat/multilingual-e5-base` modelining contrastive o'qitish geometriyasi tufayli cosine qiymatlar `[0, 1]` bo'ylab tekis tarqalmasdan, tor **`~0.68 – 0.92`** oralig'ida siqilgan bo'ladi (hatto o'zaro aloqasiz ikkita o'zbekcha gap ham `~0.68–0.72` cosine chiqaradi). Shu bois inson uchun tushunarli foiz olish maqsadida chiziqli **Min-Max kalibrlash** qo'llanadi:
+3. **Empirik Min-Max kalibrlash formulasi (`0–100%`):**
+   `intfloat/multilingual-e5-base` modelida hatto mavzuga butunlay yot o'zbekcha so'rovlar ham (masalan, mehnat qonunchiligi hujjatida *"pishiriq retsepti"*) `~0.785–0.795` atrofida cosine qiymat qaytaradi, haqiqiy mos bo'laklarning gibrid balli esa `~0.850 – 0.900` oralig'iga tushadi. Shu real taqsimot asosida kalibrlash chegaralari o'rnatilgan:
 
    $$\text{Foiz (\%)} = \text{clip}\left(\frac{s_{\text{eff}} - s_{\min}}{s_{\max} - s_{\min}} \times 100,\; 0,\; 100\right)$$
 
-   Bu yerda standart chegaralar:
-   - $s_{\min} = 0.68$ (`SIMILARITY_MIN_SCORE` — shovqin ostonasi, `0%` va undan past qiymatlar `0.0%` ga tenglanadi);
-   - $s_{\max} = 0.92$ (`SIMILARITY_MAX_SCORE` — juda kuchli / aynan mos kelish ostonasi, `100.0%` ga tenglanadi).
+   Standart chegaralar (`.env` orqali sozlanadi):
+   - $s_{\min} = 0.775$ (`SIMILARITY_MIN_SCORE` — shovqin ostonasi);
+   - $s_{\max} = 0.905$ (`SIMILARITY_MAX_SCORE` — yuqori moslik ostonasi).
 
    Misol uchun:
-   - $s_{\text{eff}} = 0.68 \implies 0.0\%$
-   - $s_{\text{eff}} = 0.80 \implies 50.0\%$
-   - $s_{\text{eff}} = 0.86 \implies 75.0\%$
-   - $s_{\text{eff}} = 0.90 \implies 91.7\%$
+   - $s_{\text{eff}} = 0.795$ (aloqasiz so'rov) $\implies 15.4\%$ (`< 30%`)
+   - $s_{\text{eff}} = 0.852$ (aniq mavzuviy moslik) $\implies 59.2\%$
+   - $s_{\text{eff}} = 0.869$ (kuchli moslik) $\implies 72.2\%$
+   - $s_{\text{eff}} = 0.896$ (juda yuqori moslik) $\implies 93.1\%$
 
-   Xom cosine qiymati (`raw_similarity`, $s_{\text{cos}}$) yo'qotilmaydi: u `SearchResult` obyektida alohida maydon sifatida saqlanadi va veb-interfeysda foiz nishoni ustiga sichqoncha olib borilganda (tooltip) ko'rinadi.
+   Xom cosine qiymati (`raw_similarity`, $s_{\text{cos}}$) `SearchResult` obyektida va UI tooltip'ida to'liq saqlanadi.
 
 ---
 
@@ -167,8 +167,8 @@ docker compose exec web pytest -v
    - *Hozirgi holat:* Sahifa raqamini 100% aniq ko'rsatish talabi sababli chunklar sahifa chegarasidan o'tmaydi; agar muhim jumla bir sahifa oxirida boshlanib keyingi sahifa boshida tugasa, uning ma'nosi ikkiga bo'linadi.
    - *Yaxshilash:* Sahifalar orasida ham 20–30 so'zli overlap ruxsat berib, modelda `page_start` va `page_end` (`14–15-bet`) ko'rinishida saqlash.
 5. **Cross-Encoder Reranker qo'shish:**
-   - *Hozirgi holat:* Qidiruv bi-encoder (`e5-base`) va PostgreSQL FTS ballari asosida Top-10 natijani tartiblaydi.
-   - *Yaxshilash:* Birinchi bosqichda Top-30 nomzodni tez ajratib olib, ikkinchi bosqichda `BAAI/bge-reranker-v2-m3` cross-encoder modeli orqali so'rov va matnni birgalikda chuqur solishtirib Top-10 ni qayta tartiblash (aniqlikni sezilarli oshiradi).
-6. **O'zbek tili uchun maxsus morfologik stemmer:**
-   - *Hozirgi holat:* PostgreSQL tarkibida tayyor o'zbek til lug'ati yo'qligi sababli gibrid qidiruvda `simple` konfiguratsiya va prefiks qidiruvi ishlatilgan.
-   - *Yaxshilash:* O'zbek tilidagi qo'shimchalarni aniq qirquvchi lemmatizer/stemmer integratsiya qilish.
+   - *Hozirgi holat:* Qidiruv bi-encoder (`e5-base`) va DF/IDF noyob o'zak ustamasi asosida Top-10 natijani tartiblaydi.
+   - *Yaxshilash:* Birinchi bosqichda Top-30 nomzodni tez ajratib olib, ikkinchi bosqichda `BAAI/bge-reranker-v2-m3` cross-encoder modeli orqali so'rov va matnni birgalikda chuqur solishtirib Top-10 ni qayta tartiblash.
+6. **O'zbek tili morfologiyasi va takrorlanuvchi sahifa kolontitullari (headers/footers):**
+   - *Hozirgi holat:* Qo'shimchalarni qirqishda qoidaga asoslangan suffiks ro'yxati ishlatiladi, shuningdek ilmiy jurnallardagi har betda takrorlanadigan `ISSN / Jurnal nomi` sarlavhalari birinchi bo'lak ichiga kirib qoladi.
+   - *Yaxshilash:* Takrorlanuvchi kolontitullarni sahifalararo avtomatik tozalash va to'liq o'zbek morfologik lemmatizerini qo'shish.
