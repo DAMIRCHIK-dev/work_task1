@@ -1,0 +1,59 @@
+[
+  {
+    "id": 1,
+    "query": "yillik dam olish necha kun",
+    "expected_page": 3,
+    "expected_phrase": "21 kalendar kuni",
+    "irrelevant": false
+  },
+  {
+    "id": 2,
+    "query": "ishga yangi kirgan rahbarga sinov muddati qancha",
+    "expected_page": 3,
+    "expected_phrase": "3 oydan 6 oygacha",
+    "irrelevant": false
+  },
+  {
+    "id": 3,
+    "query": "ishdan bo'shaganda qancha pul beriladi",
+    "expected_page": 2,
+    "expected_phrase": "ishdan bo'shatish nafaqasi",
+    "irrelevant": false
+  },
+  {
+    "id": 4,
+    "query": "homilador xodimga qanday imtiyoz bor",
+    "expected_page": 2,
+    "expected_phrase": "antenatal",
+    "irrelevant": false
+  },
+  {
+    "id": 5,
+    "query": "mehnat nizosini sudsiz hal qilish",
+    "expected_page": 3,
+    "expected_phrase": "mediator",
+    "irrelevant": false
+  },
+  {
+    "id": 6,
+    "query": "qaysi davlatlar tajribasi o'rganilgan",
+    "expected_page": 4,
+    "expected_phrase": "Germaniya",
+    "irrelevant": false
+  },
+  {
+    "id": 7,
+    "query": "elektron mehnat daftarchasi",
+    "expected_page": 3,
+    "expected_phrase": "elektron mehnat daftarchalari",
+    "irrelevant": false
+  },
+  {
+    "id": 8,
+    "query": "pishiriq retsepti",
+    "expected_page": null,
+    "expected_phrase": null,
+    "irrelevant": true,
+    "max_allowed_percent": 30.0
+  }
+]

@@ -1,0 +1,56 @@
+Q1: "yillik dam olish necha kun" (7416.0 ms)
+   Expected: page=3, phrase="21 kalendar kuni"
+   #1: page=3 | score=69.1% (vec=0.8279, kw=0.5998, eff=0.8459) | phrase_match=True | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=2 | score=48.7% (vec=0.7968, kw=0.0000, eff=0.7968) | phrase_match=False | "nafaqasi o'rtacha oylik ish haqining 50 foizidan, 15 yildan ortiq ish stajiga ega xodimlarga aj..."
+   #3: page=3 | score=47.0% (vec=0.7889, kw=0.1319, eff=0.7929) | phrase_match=False | "tartibga solishga ruxsat etgan holda ish vaqtini tashkil etish usuli hisoblanadi. Smenali ish, ..."
+   -> Hit@1=YES | Hit@3=YES
+Q2: "ishga yangi kirgan rahbarga sinov muddati qancha" (76.9 ms)
+   Expected: page=3, phrase="3 oydan 6 oygacha"
+   #1: page=3 | score=69.4% (vec=0.8344, kw=0.4100, eff=0.8467) | phrase_match=True | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=2 | score=60.5% (vec=0.8189, kw=0.2067, eff=0.8251) | phrase_match=False | "nafaqasi o'rtacha oylik ish haqining 50 foizidan, 15 yildan ortiq ish stajiga ega xodimlarga aj..."
+   #3: page=1 | score=59.1% (vec=0.8188, kw=0.0979, eff=0.8217) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   -> Hit@1=YES | Hit@3=YES
+Q3: "ishdan bo'shaganda qancha pul beriladi" (69.9 ms)
+   Expected: page=2, phrase="ishdan bo'shatish nafaqasi"
+   #1: page=2 | score=58.1% (vec=0.8118, kw=0.2540, eff=0.8194) | phrase_match=True | "nafaqasi o'rtacha oylik ish haqining 50 foizidan, 15 yildan ortiq ish stajiga ega xodimlarga aj..."
+   #2: page=3 | score=56.5% (vec=0.8063, kw=0.3137, eff=0.8157) | phrase_match=False | "tartibga solishga ruxsat etgan holda ish vaqtini tashkil etish usuli hisoblanadi. Smenali ish, ..."
+   #3: page=1 | score=54.6% (vec=0.8037, kw=0.2477, eff=0.8111) | phrase_match=False | "комплекс «Единая национальная система труда», международная организация труда, социальное партн..."
+   -> Hit@1=YES | Hit@3=YES
+Q4: "homilador xodimga qanday imtiyoz bor" (74.9 ms)
+   Expected: page=2, phrase="antenatal"
+   #1: page=2 | score=56.8% (vec=0.8045, kw=0.3986, eff=0.8164) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=1 | score=52.7% (vec=0.8066, kw=0.0000, eff=0.8066) | phrase_match=False | "комплекс «Единая национальная система труда», международная организация труда, социальное партн..."
+   #3: page=1 | score=50.5% (vec=0.8012, kw=0.0000, eff=0.8012) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   -> Hit@1=NO | Hit@3=NO
+Q5: "mehnat nizosini sudsiz hal qilish" (76.0 ms)
+   Expected: page=3, phrase="mediator"
+   #1: page=2 | score=60.7% (vec=0.8121, kw=0.4575, eff=0.8258) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=5 | score=60.1% (vec=0.8151, kw=0.3024, eff=0.8241) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #3: page=3 | score=58.9% (vec=0.8102, kw=0.3680, eff=0.8213) | phrase_match=True | "tartibga solishga ruxsat etgan holda ish vaqtini tashkil etish usuli hisoblanadi. Smenali ish, ..."
+   -> Hit@1=NO | Hit@3=YES
+Q6: "qaysi davlatlar tajribasi o'rganilgan" (77.2 ms)
+   Expected: page=4, phrase="Germaniya"
+   #1: page=1 | score=62.3% (vec=0.8155, kw=0.4648, eff=0.8294) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=1 | score=61.2% (vec=0.8128, kw=0.4679, eff=0.8268) | phrase_match=False | "комплекс «Единая национальная система труда», международная организация труда, социальное партн..."
+   #3: page=4 | score=60.0% (vec=0.8041, kw=0.6603, eff=0.8239) | phrase_match=True | "qonunchiligini shakllantirishda Yevropa Ittifoqi ham muhim rol o'ynaydi. Masalan, Yevropa Ittif..."
+   -> Hit@1=NO | Hit@3=YES
+Q7: "elektron mehnat daftarchasi" (74.3 ms)
+   Expected: page=3, phrase="elektron mehnat daftarchalari"
+   #1: page=2 | score=63.5% (vec=0.8181, kw=0.4811, eff=0.8325) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=1 | score=62.2% (vec=0.8207, kw=0.2884, eff=0.8294) | phrase_match=False | "комплекс «Единая национальная система труда», международная организация труда, социальное партн..."
+   #3: page=1 | score=62.1% (vec=0.8220, kw=0.2321, eff=0.8289) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   -> Hit@1=NO | Hit@3=NO
+Q8: "pishiriq retsepti" (69.0 ms)
+   #1: page=1 | score=50.7% (vec=0.8016, kw=0.0000, eff=0.8016) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #2: page=2 | score=48.1% (vec=0.7955, kw=0.0000, eff=0.7955) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+   #3: page=3 | score=47.1% (vec=0.7931, kw=0.0000, eff=0.7931) | phrase_match=False | "ISSN: 2181-3906 2025 International scientific journal «MODERN SCIENCE АND RESEARCH» VOLUME 4 / ..."
+====================================================================
+SUMMARY: Hit@1 = 3/7 (42.9%) | Hit@3 = 5/7 (71.4%) | Query 8 max = 50.7% (raw=0.8016, pass=NO)
+====================================================================
+
+QUERY 4 TOP-5 DIAGNOSIS:
+Rank 1: chunk_id=3 page=2 vec=0.8045 kw=0.3986 final=0.8164 (56.8%) phrase_in_chunk=False (generic principles, matches "xodim"/"boradagi")
+Rank 2: chunk_id=2 page=1 vec=0.8066 kw=0.0000 final=0.8066 (52.7%) phrase_in_chunk=False
+Rank 3: chunk_id=1 page=1 vec=0.8012 kw=0.0000 final=0.8012 (50.5%) phrase_in_chunk=False
+Rank 4: chunk_id=4 page=2 vec=0.7886 kw=0.4120 final=0.8010 (50.4%) phrase_in_chunk=True  (contains "homilador" & "antenatal" mixed with 4 other topics)
+Rank 5: chunk_id=10 page=5 vec=0.7957 kw=0.1319 final=0.7997 (49.9%) phrase_in_chunk=False
