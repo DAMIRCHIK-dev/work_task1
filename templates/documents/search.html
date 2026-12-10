@@ -1,0 +1,89 @@
+{% extends "base.html" %}
+
+{% block title %}{% if query %}{{ query }} — Qidiruv natijalari{% else %}O'zbek PDF Semantik Qidiruv{% endif %}{% endblock %}
+{% block nav_search %}active{% endblock %}
+
+{% block content %}
+<section class="search-hero {% if has_searched %}compact{% endif %}">
+    <h1 class="search-title">O'zbek tilidagi PDF hujjatlar bo'yicha semantik qidiruv</h1>
+    <p class="muted">
+        So'z, ibora yoki to'liq savol kiriting — tizim aniq so'zlar farq qilsa ham ma'nosi eng yaqin parchalarni topadi.
+        ({{ ready_count }} ta tayyor hujjat{% if processing_count %}, {{ processing_count }} ta tayyorlanmoqda{% endif %})
+    </p>
+
+    <form method="get" action="{% url 'documents:search' %}" class="search-form">
+        <input
+            type="search"
+            name="q"
+            value="{{ query }}"
+            placeholder="Masalan: ish haqi qanday hisoblanadi..."
+            class="search-input"
+            autofocus
+            autocomplete="off"
+        >
+        <button type="submit" class="btn btn-primary">Qidirish</button>
+    </form>
+
+    {% if not has_searched %}
+        <div style="margin-top: 1.15rem; display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: center;">
+            <span class="muted">Namuna so'rovlar:</span>
+            <a href="?q=ish+haqi+qanday+hisoblanadi" class="result-page" style="text-decoration: none;">ish haqi qanday hisoblanadi</a>
+            <a href="?q=mehnat+ta%27tili+muddati" class="result-page" style="text-decoration: none;">mehnat ta'tili muddati</a>
+            <a href="?q=shartnomani+bekor+qilish+tartibi" class="result-page" style="text-decoration: none;">shartnomani bekor qilish tartibi</a>
+        </div>
+    {% endif %}
+</section>
+
+{% if ready_count == 0 %}
+    <div class="card" style="text-align: center;">
+        <h3>Hozircha qidiruv uchun tayyor hujjatlar yo'q</h3>
+        <p class="muted" style="margin: 0.5rem 0 1rem;">
+            {% if processing_count > 0 %}
+                Yuklangan {{ processing_count }} ta hujjat hozir fonda qayta ishlanmoqda. Bir necha soniyadan so'ng tayyor bo'ladi.
+            {% else %}
+                Semantik qidiruvdan foydalanish uchun avval PDF hujjatlarni yuklang.
+            {% endif %}
+        </p>
+        <a href="{% url 'documents:document_list' %}" class="btn btn-primary">Hujjatlar sahifasiga o'tish</a>
+    </div>
+{% elif has_searched %}
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem; flex-wrap: wrap; gap: 0.5rem;">
+        <span class="muted">
+            <strong>"{{ query }}"</strong> so'rovi bo'yicha eng o'xshash <strong>{{ results|length }}</strong> ta natija ({{ elapsed_ms }} ms)
+        </span>
+    </div>
+
+    {% if results %}
+        {% for result in results %}
+            <article class="result-card">
+                <div class="result-header">
+                    <div class="result-meta">
+                        <span class="muted">#{{ forloop.counter }}</span>
+                        <span class="result-filename">📄 {{ result.filename }}</span>
+                        <span class="result-page">{{ result.page_number }}-bet</span>
+                    </div>
+                    <span
+                        class="result-score"
+                        title="Xom cosine o'xshashlik: {{ result.raw_similarity|floatformat:4 }}{% if result.keyword_score > 0 %} · Kalit so'z mosligi: {{ result.keyword_score|floatformat:2 }}{% endif %}"
+                    >
+                        {{ result.similarity_percent|floatformat:1 }}% o'xshash
+                    </span>
+                </div>
+                <p class="result-snippet">{{ result.highlighted_snippet }}</p>
+                {% if result.text != result.snippet %}
+                    <details style="margin-top: 0.55rem;">
+                        <summary class="muted" style="cursor: pointer; font-size: 0.85rem;">To'liq matn bo'lagini ko'rish</summary>
+                        <p class="result-snippet" style="margin-top: 0.45rem; padding-top: 0.45rem; border-top: 1px dashed var(--border);">
+                            {{ result.text }}
+                        </p>
+                    </details>
+                {% endif %}
+            </article>
+        {% endfor %}
+    {% else %}
+        <div class="card" style="text-align: center;">
+            <p class="muted">Ushbu so'rov bo'yicha hech qanday matn bo'lagi topilmadi.</p>
+        </div>
+    {% endif %}
+{% endif %}
+{% endblock %}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import time
 
 from django.conf import settings
 from django.contrib import messages
@@ -12,6 +13,7 @@ from django.views.decorators.http import require_GET, require_http_methods, requ
 
 from documents.forms import validate_uploaded_files
 from documents.models import Document
+from services.search import SearchResult, search_documents
 
 
 @require_GET
@@ -21,13 +23,34 @@ def health_view(request: HttpRequest) -> JsonResponse:
 
 
 @require_GET
-def search_placeholder_view(request: HttpRequest) -> HttpResponse:
-    """Placeholder search view until Step 5 wires full semantic search."""
+def search_view(request: HttpRequest) -> HttpResponse:
+    """Render centered search page and Top-10 semantically similar passages across READY PDFs."""
+    raw_query = (request.GET.get("q") or "").strip()
     ready_count = Document.objects.filter(status=Document.Status.READY).count()
+    processing_count = Document.objects.filter(
+        status__in=[Document.Status.PENDING, Document.Status.PROCESSING]
+    ).count()
+
+    results: list[SearchResult] = []
+    elapsed_ms = 0
+    has_searched = bool(raw_query)
+
+    if has_searched and ready_count > 0:
+        started = time.perf_counter()
+        results = search_documents(raw_query, top_k=10)
+        elapsed_ms = int((time.perf_counter() - started) * 1000)
+
     return render(
         request,
-        "base.html",
-        {"ready_count": ready_count},
+        "documents/search.html",
+        {
+            "query": raw_query,
+            "has_searched": has_searched,
+            "results": results,
+            "ready_count": ready_count,
+            "processing_count": processing_count,
+            "elapsed_ms": elapsed_ms,
+        },
     )
 
 

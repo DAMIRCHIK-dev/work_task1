@@ -4,6 +4,8 @@ from __future__ import annotations
 from typing import Any
 
 from django.conf import settings
+from django.contrib.postgres.indexes import GinIndex
+from django.contrib.postgres.search import SearchVector
 from django.db import models
 from pgvector.django import HnswIndex, VectorField
 
@@ -108,6 +110,10 @@ class DocumentChunk(models.Model):
                 m=16,
                 ef_construction=64,
                 opclasses=["vector_cosine_ops"],
+            ),
+            GinIndex(
+                SearchVector("text", config="simple"),
+                name="chunk_text_fts_gin_idx",
             ),
         ]
         constraints = [
